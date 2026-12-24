@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "飞梭 · Shuttle for GitHub",
+  "version": "0.1.0",
+  "version_name": "0.1.0 Beta",
+  "options_page": "center.html",
+  "minimum_chrome_version": "116",
+  "description": "在 GitHub 下载入口旁添加飞梭按钮。按网络测速选源，用本地 aria2c 多源分片下载，支持批量提取与断点续传。",
+  "content_scripts": [{
+    "matches": ["https://github.com/*"],
+    "js": ["github.js"],
+    "css": ["github.css"],
+    "run_at": "document_idle"
+  }],
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "action": {
+    "default_title": "飞梭 · 下载 GitHub 文件",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "type": "module",
+    "service_worker": "worker.js"
+  },
+  "permissions": [
+    "activeTab",
+    "alarms",
+    "scripting",
+    "downloads",
+    "nativeMessaging",
+    "storage",
+    "contextMenus"
+  ],
+  "optional_host_permissions": [
+    "https://github.com/*",
+    "https://raw.githubusercontent.com/*",
+    "https://codeload.github.com/*",
+    "https://release-assets.githubusercontent.com/*",
+    "https://objects.githubusercontent.com/*",
+    "https://gh-proxy.org/*",
+    "https://fastgit.cc/*",
+    "https://gh.monlor.com/*",
+    "https://ghproxy.monkeyray.net/*",
+    "https://cdn.gh-proxy.org/*",
+    "https://g.blfrp.cn/*",
+    "https://edgeone.gh-proxy.org/*",
+    "https://gh-proxy.com/*",
+    "https://hk.gh-proxy.org/*",
+    "https://wget.la/*",
+    "https://ghfast.top/*"
+  ]
+}

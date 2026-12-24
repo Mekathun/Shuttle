@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞梭 · 线路中心</title><link rel="stylesheet" href="center.css"></head>
+<body>
+<header><div><img src="icon48.png" width="34" height="34" alt=""><b>飞梭</b><span>SHUTTLE</span><small>0.1.0 Beta</small>
+<a href="popup.html#queue" target="_blank" rel="noopener">下载队列 ↗</a></div></header>
+<main>
+<div class="heading"><div><span class="overline">NETWORK</span><h1>线路中心</h1></div>
+<button id="scan" class="primary" disabled>重新测速</button></div>
+<div id="notice" role="status">正在检查本地组件、网络接口和线路缓存…</div>
+<div class="metrics"><article><span>当前网络</span><strong id="network">检测中</strong><small id="key">仅本机识别</small></article>
+<article><span>可用镜像</span><strong id="available">—</strong><small id="last">尚未测速</small></article>
+<article><span>优先线路</span><strong id="best">—</strong><small id="rating">按历史速度与失败次数排序</small></article></div>
+<div class="columns">
+<section><div class="line"><h2>镜像排名</h2><small>最近采样 · MB/s</small></div>
+<p>勾选允许参与下载的线路。每次下载还会检查目标文件，最多选择 4 个来源、16 个分片。</p>
+<div class="line captions"><span>启用 / 主机</span><span>响应 / 速度</span></div>
+<div id="list"></div>
+<form id="add"><input id="domain" type="text" maxlength="200" placeholder="自定义 HTTPS 镜像域名" aria-label="自定义镜像域名" required><button>添加</button></form>
+</section>
+<aside>
+<section><h2>环境检查</h2><div class="line"><span>本地组件</span><b id="engine">检查中</b></div>
+<div class="line"><span>下载目录</span><button id="folder">打开</button></div><small id="path"></small>
+<p id="help">首次使用可点击「初始化线路」，也可在首次下载时自动测速。镜像能看到 IP 和请求的公开文件地址。</p></section>
+<section><h2>下载偏好</h2>
+<label>每个文件限速（KiB/s）<input type="number" id="limit" min="0" max="1000000" value="0"></label>
+<small>0 表示不限速，从下一次下载生效。</small>
+<label><input type="checkbox" id="automatic">联网后自动复查线路</label>
+<p>开启后，启动浏览器时快速复查，每 10 分钟检查网络变化。新网络或缓存满 6 小时后重测。</p>
+<label><input type="checkbox" id="allowTunnel">允许通过隧道路由联网</label>
+<p>默认关闭。开启后流量可能计入 VPN 或代理额度。</p>
+<button id="save" class="primary" disabled>保存设置</button></section>
+<section><h2>版本更新</h2><p id="version">当前为本地测试包，未连接发布仓库。</p><div id="updateTools" hidden><button id="check">检查更新</button>
+<label><input type="checkbox" id="autoUpdate">每天自动检查 Beta 更新</label></div>
+<a href="#" hidden id="release" target="_blank" rel="noopener">查看新版本 ↗</a></section>
+</aside></div>
+</main><script type="module" src="center.js"></script></body></html>

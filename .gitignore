@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.zip
+dist/
+*.log
+*.stats
+*.db
+node_modules/
+native/release.json
+.env

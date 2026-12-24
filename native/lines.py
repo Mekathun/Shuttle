@@ -1,0 +1,200 @@
+"""Network-local probe history. No raw network identifiers or file URLs on disk."""
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import socket
+import sqlite3
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+HOME = Path(os.environ["LOCALAPPDATA"]) / "Shuttle"
+TTL = 6 * 3600
+REFERENCE = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
+
+
+def network():
+    # Local network list and route lookup only. No external IP/geolocation service.
+    indexes = []
+    for addr in ("140.82.112.4", "1.1.1.1", "8.8.8.8"):
+        idx = ctypes.c_uint()
+        if ctypes.windll.iphlpapi.GetBestInterface(int.from_bytes(socket.inet_aton(addr), "little"), ctypes.byref(idx)):
+            raise RuntimeError("未找到网络路由")
+        indexes.append(idx.value)
+    command = r"""
+    $ErrorActionPreference='Stop'
+    [Console]::OutputEncoding=[Text.Encoding]::UTF8
+    $profiles=try {
+      $nets=[Activator]::CreateInstance([type]::GetTypeFromCLSID([Guid]'DCB00C01-570F-4A9B-8D69-199FDBA5723B'))
+      @($nets.GetNetworks(1)|ForEach-Object {$_.GetName()})
+    } catch { @() }
+    $ifs=@([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object OperationalStatus -eq 'Up' | ForEach-Object {
+      $p=$_.GetIPProperties()
+      if ($_.Supports([Net.NetworkInformation.NetworkInterfaceComponent]::IPv4)) {
+        [pscustomobject]@{i=$p.GetIPv4Properties().Index; id=$_.Id; kind=[int]$_.NetworkInterfaceType;
+        gw=@($p.GatewayAddresses|ForEach-Object {$_.Address.ToString()});
+        vpn=($_.Description+' '+$_.Name -match 'clash|tun(nel)?\b|wireguard|vpn|tailscale|wintun|mihomo|sing-box|metacubex|tap-windows')}
+      }
+    })
+    @{interfaces=$ifs;profiles=@($profiles)}|ConvertTo-Json -Compress -Depth 4
+    """
+    ps = Path(os.environ["SystemRoot"])/"System32/WindowsPowerShell/v1.0/powershell.exe"
+    out = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True, stdin=subprocess.DEVNULL, timeout=7, creationflags=subprocess.CREATE_NO_WINDOW)
+    if out.returncode:
+        raise RuntimeError("无法检查网络接口，未发起测速")
+    data = json.loads(out.stdout)
+    active = [a for a in data["interfaces"] if a["i"] in indexes]
+    tunnel = len(active)<len(set(indexes)) or any(a["vpn"] or a["kind"] not in (6, 71) for a in active)
+    token = hashlib.sha256(json.dumps([indexes, sorted(data["profiles"]), sorted(
+        (a["id"], a["gw"]) for a in data["interfaces"] if a["gw"])], sort_keys=True).encode()).hexdigest()[:16]
+    return dict(key=token, tunnel=tunnel, label="隧道路由" if tunnel else
+                ("Wi-Fi" if active[0]["kind"] == 71 else "以太网"))
+
+
+def custom_name(value):
+    name = value.strip().lower().removeprefix("https://").rstrip("/")
+    if not re.fullmatch(r"(?=.{4,200}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}",name):
+        raise ValueError("请输入 HTTPS 镜像域名，不含路径、端口或参数")
+    if name.endswith((".local", ".internal", ".localhost", ".lan", ".githubusercontent.com")) or name=="github.com":
+        raise ValueError("请使用公开镜像域名")
+    return name
+
+
+def connect():
+    HOME.mkdir(parents=True, exist_ok=True)
+    db=sqlite3.connect(HOME/"lines.db", timeout=5)
+    db.row_factory=sqlite3.Row
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS config(name TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS scores(net TEXT, host TEXT, speed REAL, ping INTEGER, failures INTEGER,
+            seen INTEGER, PRIMARY KEY(net,host));
+    """)
+    return db
+
+
+class Profile:
+    def __init__(self, defaults, net=None):
+        self.net = net or network()
+        self.key = self.net["key"]
+        self.defaults = list(defaults)
+        self.db = connect()
+        self.options = {k:json.loads(v) for k,v in self.db.execute("SELECT * FROM config")}
+        self.hosts = list(dict.fromkeys(self.defaults+self.options.get("custom", [])))
+        self.enabled = [h for h in self.hosts if h not in self.options.get("disabled", [])]
+        self.last = self.options.get("scan:"+self.key,0)
+        self.limit = self.options.get("limit",0)
+        self.stats = HOME/(self.key+".stats")
+
+    def save(self, settings):
+        custom = list(dict.fromkeys(custom_name(x) for x in settings.get("custom", [])))
+        if len(custom)>12:
+            raise ValueError("最多添加 12 个自定义镜像")
+        disabled = [x for x in settings.get("disabled", []) if x in custom+self.defaults]
+        limit = int(settings.get("limit",0))
+        if not 0 <= limit <= 1000000:
+            raise ValueError("限速应在 0～1000000 KiB/s 之间")
+        with self.db:
+            for key,value in dict(custom=custom,disabled=disabled,limit=limit,
+                    automatic=bool(settings.get("automatic")), allowTunnel=bool(settings.get("allowTunnel"))).items():
+                self.db.execute("INSERT OR REPLACE INTO config VALUES(?,?)",(key,json.dumps(value)))
+            if custom!=self.options.get("custom",[]) or disabled!=self.options.get("disabled",[]):
+                self.db.execute("DELETE FROM config WHERE name LIKE 'scan:%'")
+        self.db.close()
+        self.__init__(self.defaults,self.net)
+
+    def guard(self):
+        if self.net["tunnel"] and not self.options.get("allowTunnel"):
+            raise RuntimeError("检测到隧道路由，已阻止联网。请检查网络或在线路中心调整设置。")
+
+    def rows(self):
+        by_host = {r["host"]:dict(r) for r in self.db.execute("SELECT * FROM scores WHERE net=?", (self.key,))}
+        result=[]
+        for h in self.hosts:
+            row=by_host.get(h,dict(speed=0, failures=0, seen=0,ping=0))
+            weight = .5 if time.time()-row["seen"]>TTL else 1
+            result.append(dict(host=h, custom=h not in self.defaults, enabled=h in self.enabled,
+                speed=round(row["speed"]),ping=row["ping"],seen=row["seen"],failures=row["failures"],
+                score=round(weight*row["speed"]/(1+row["failures"]*2))))
+        return sorted(result,key=lambda r:(r["enabled"],r["score"],-r["failures"]),reverse=True)
+
+    def report(self):
+        return dict(type="profile",network=self.net, rows=self.rows(), last=self.last,
+            limit=self.limit, automatic=self.options.get("automatic",False),
+            allowTunnel=self.options.get("allowTunnel",False), expired=time.time()-self.last>TTL)
+
+    def record(self, hosts, results, ping=None):
+        valid = {r["host"]:r for r in results}
+        now=int(time.time())
+        with self.db:
+            for host in hosts:
+                if host not in self.enabled:
+                    continue
+                speed = valid.get(host,{}).get("speed",0)
+                ms=(ping or {}).get(host,0)
+                self.db.execute("""INSERT INTO scores VALUES(?,?,?,?,?,?)
+                    ON CONFLICT(net,host) DO UPDATE SET
+                    speed=CASE WHEN excluded.speed=0 THEN speed WHEN speed=0 THEN excluded.speed
+                        ELSE speed*0.35+excluded.speed*0.65 END,
+                    ping=CASE WHEN excluded.ping>0 THEN excluded.ping ELSE ping END,
+                    failures=CASE WHEN excluded.speed=0 THEN min(failures+1,5) ELSE 0 END,
+                    seen=excluded.seen""",(self.key,host,speed,ms,int(not speed),now))
+
+    def scan(self, probe, quick=False, stop=None):
+        # Coalesce simultaneous first downloads on the same network.
+        import msvcrt
+        started=int(time.time())
+        with (HOME/(self.key+".scan")).open("a+b") as lock:
+            for _ in range(300):
+                if stop and stop.is_set():
+                    raise InterruptedError()
+                try:
+                    msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+                    break
+                except OSError:
+                    time.sleep(.2)
+            else:
+                raise RuntimeError("线路测速正在进行，请稍后再试")
+            last=self.db.execute("SELECT value FROM config WHERE name=?",("scan:"+self.key,)).fetchone()
+            if last and int(last[0])>=started and int(last[0])>self.last:
+                self.last=int(last[0])
+                return self.report()
+            return self._scan(probe,quick,stop)
+
+    def _scan(self, probe, quick, stop):
+        self.guard()
+        hosts = [r["host"] for r in self.rows() if r["enabled"]]
+        if quick:
+            hosts=hosts[:6]
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=8) as pool:
+            def batch(names, size):
+                def run(h):
+                    if stop and stop.is_set():
+                        raise InterruptedError()
+                    start=time.monotonic()
+                    row=probe("https://"+h+"/"+REFERENCE,Path(temp)/(h+str(size)),size)
+                    if row and row.get("range",True):
+                        row["ms"]=max(1,round((time.monotonic()-start)*1000))
+                        return row
+                return [r for r in pool.map(run,names) if r]
+            alive=sorted(batch(hosts,4096),key=lambda r:r["ms"])
+            shortlist=[r["host"] for r in alive[:8]]
+            medium=sorted(batch(shortlist,256*1024),key=lambda r:-r["speed"])
+            top=[r["host"] for r in medium[:4]]
+            full=batch(top,1024*1024) if not quick else []
+            winners={r["host"]:r for r in alive+medium+full}
+            for host in top:
+                if not quick and not any(r["host"]==host for r in full):
+                    winners.pop(host,None)
+            for host in shortlist:
+                if not any(r["host"]==host for r in medium):
+                    winners.pop(host,None)
+            self.record(hosts,list(winners.values()),{r["host"]:r["ms"] for r in alive})
+        self.last=int(time.time())
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO config VALUES(?,?)",("scan:"+self.key,str(self.last)))
+        return self.report()
