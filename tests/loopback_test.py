@@ -100,15 +100,16 @@ class Offline(unittest.TestCase):
 
     def test_resume(self):
         stop=threading.Event()
-        for server in self.servers: server.delay=.04
-        timer=threading.Timer(2.4,stop.set)
-        timer.start()
-        try:
-            with self.assertRaises(InterruptedError):
-                engine.transfer(self.rows,self.root,DIGEST,stop,lambda e:None)
-        finally:
-            timer.cancel()
-        self.assertTrue((self.root/"payload.part.aria2").exists())
+        checkpoint=self.root/"payload.part.aria2"
+        # Allow for variable process startup and at least one autosave. Resume
+        # against all three sources to exercise a change of available servers.
+        self.servers[0].delay=.055
+        def pause_after_checkpoint(event):
+            if event["percent"]>=40 and checkpoint.is_file() and checkpoint.stat().st_size:
+                stop.set()
+        with self.assertRaises(InterruptedError):
+            engine.transfer(self.rows[:1],self.root,DIGEST,stop,pause_after_checkpoint)
+        self.assertTrue(checkpoint.exists())
         for s in self.servers:
             s.sent=0
             s.delay=.01
