@@ -16,6 +16,16 @@ URL = "https://github.com/test/project/releases/download/v1/item.exe"
 
 
 class NativeTests(unittest.TestCase):
+    def test_chocolatey_shim_is_not_the_download_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            real = root/"lib/aria2/tools/aria2-win/aria2c.exe"
+            real.parent.mkdir(parents=True)
+            real.touch()
+            with patch.dict(engine.os.environ, {"ChocolateyInstall": tmp}), \
+                    patch.object(engine.shutil, "which", return_value=str(root/"bin/aria2c.exe")):
+                self.assertEqual(engine.find_aria(), str(real))
+
     def test_beta_check(self):
         profile=SimpleNamespace(options={},guard=lambda:None)
         import sqlite3

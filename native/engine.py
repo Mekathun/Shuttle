@@ -26,8 +26,25 @@ class Stalled(RuntimeError):
 CREATE = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 ENV = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
 CURL = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/curl.exe")
-ARIA = shutil.which("aria2c.exe") or next((str(p) for p in
-    Path(os.environ["LOCALAPPDATA"]).glob("Microsoft/WinGet/Packages/aria2.aria2_*/*/aria2c.exe")), None)
+
+
+def find_aria():
+    exe = shutil.which("aria2c.exe")
+    if exe:
+        # Chocolatey's bin entry launches a separate process. Killing only
+        # that shim on pause leaves aria2 writing to the same partial file.
+        base = Path(os.environ.get("ChocolateyInstall", r"C:\ProgramData\chocolatey"))
+        if Path(exe).parent == base / "bin":
+            package = base / "lib" / "aria2"
+            real = next((p for p in package.rglob("aria2c.exe") if p.is_file()), None)
+            if real:
+                return str(real)
+        return exe
+    return next((str(p) for p in Path(os.environ["LOCALAPPDATA"]).glob(
+        "Microsoft/WinGet/Packages/aria2.aria2_*/*/aria2c.exe")), None)
+
+
+ARIA = find_aria()
 
 
 def validate(url):

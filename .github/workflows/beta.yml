@@ -13,20 +13,21 @@ jobs:
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
           architecture: x64
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
       - run: choco install aria2 -y --no-progress
       - run: node --test tests/extension.test.mjs
       - run: python -B tests/native_test.py
-      - run: python -B tests/loopback_test.py
+      - run: python -B -c "import sys; sys.path.insert(0, 'native'); import engine; print(engine.ARIA)"
+      - run: python -B tests/loopback_test.py -v
       - run: python -B tools/build.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: shuttle-beta
           path: dist/*
@@ -39,7 +40,7 @@ jobs:
       contents: write
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: shuttle-beta
           path: dist
