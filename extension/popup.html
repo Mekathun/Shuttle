@@ -6,7 +6,7 @@
 <body>
   <header>
     <img src="icon48.png" width="34" height="34" alt="">
-    <h1>飞梭</h1><span class="beta">0.1.1 β</span><span id="connection" role="status">检查 aria2c…</span>
+    <h1>飞梭</h1><span class="beta">0.1.3 β</span><span id="connection" role="status">检查 aria2c…</span>
     <button id="pageToggle" role="switch" aria-label="GitHub 页面增强" aria-checked="false" disabled>
       <span>页面增强</span><i aria-hidden="true"></i>
     </button>
@@ -17,21 +17,21 @@
   </header>
   <nav>
     <button id="new" aria-pressed="true">新建下载</button>
-    <button id="history" aria-pressed="false">下载队列 <span id="count">0</span></button>
+    <button id="history" title="Ctrl + J">浏览器下载 ↗</button>
     <button id="settings" aria-pressed="false">下载方式 <i id="indicator"></i></button>
   </nav>
   <main id="options" hidden>
     <strong>GitHub 页面下载方式</strong>
-    <p>顶部开关控制所有 GitHub 页面，重新启用时恢复上次选择。关闭不影响队列、弹窗或右键下载。</p>
+    <p>顶部开关控制所有 GitHub 页面，重新启用时恢复上次选择。关闭不影响当前任务、弹窗或右键下载。</p>
     <label class="mode"><input type="radio" name="mode" value="auto"><span>点击原下载入口自动选路<small>同时显示「飞梭下载」按钮。按住 Ctrl 或 ⌘ 点击可保留原操作。</small></span></label>
     <label class="mode"><input type="radio" name="mode" value="button" checked><span>仅添加「飞梭下载」按钮<small>原有下载入口保持不变。</small></span></label>
     <label class="mode"><input type="radio" name="mode" value="off"><span>关闭页面增强<small>仍可用插件弹窗和右键下载。</small></span></label>
     <p id="nativeStatus">正在检查本地 aria2c…</p>
-    <p>本地模式按当前网络选择镜像，最多 16 分片。镜像能看到 IP 和公开文件路径，也可能更改文件内容。敏感文件请使用原站。</p>
-    <p>首次安装或升级后，请刷新已打开的 GitHub 页面。</p>
+    <p>优先使用最快源，最多 16 路连接，故障时切源。镜像能看到 IP 和公开文件路径，也可能更改文件内容。敏感文件请使用原站。</p>
+    <button class="text" id="preferences">代理、限速与手动测速 ↗</button>
   </main>
   <main id="editor">
-    <button id="center" title="线路中心与初始化设置"><span class="signal">▂▄▆</span><span id="routeStatus">线路中心 · 检查网络</span><span class="arrow">›</span></button>
+    <button id="center" title="代理、限速与手动测速"><span class="signal">▂▄▆</span><span id="routeStatus">线路中心 · 检查网络</span><span class="arrow">›</span></button>
     <div class="line"><label for="input">文件链接</label><button class="text" id="reset">清空</button></div>
     <textarea rows="3" spellcheck="false" id="input" placeholder="粘贴一个或多个链接，每行一个&#10;支持 *.githubusercontent.com、GitHub 文件和 Release 下载链接"></textarea>
     <button id="scan">
@@ -42,17 +42,12 @@
       <div class="line"><label><input id="all" type="checkbox">全选</label><small id="summary"></small></div>
       <div class="list" id="list"></div>
     </section>
-    <p id="tip">加速会把公开地址发给第三方镜像。含参数的链接仅从原站下载。</p>
+    <p id="tip">加速可能使用第三方镜像。下载由浏览器保存，按 Ctrl + J 查看。</p>
     <div class="actions">
       <button id="direct" disabled>原站下载</button>
       <button id="go" disabled>飞梭下载</button>
     </div>
     <button id="enable" class="text">设置 GitHub 页面点击加速</button>
-  </main>
-  <main id="queue" hidden>
-    <div class="line"><strong>本次浏览器会话</strong><button class="text" id="clear">清除已结束</button></div>
-    <div id="jobs"></div>
-    <p>加速文件保存在系统下载目录的「飞梭」文件夹。浏览器任务按 Ctrl + J 查看。</p>
   </main>
   <div id="notice" role="status"></div>
   <template id="row">

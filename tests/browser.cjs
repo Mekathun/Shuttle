@@ -52,7 +52,23 @@ async function main(){
       await p.waitForSelector(".item");
       assert.match(await p.innerText("#engine"),/已连接/);
       console.log("native profile",await p.locator(".item").count(),"mirrors",await p.innerText("#network"));
+      assert.equal(await p.locator("#automatic").count(),0);
+      console.log("proxy",await p.isChecked("#allowProxy"),await p.innerText("#notice"));
       await shot("center",1260,720);
+      // Inspect the native handshake only. No HTTP client touches the relay.
+      const [address,sources]=await worker.evaluate(url=>new Promise((resolve,reject)=>{
+        const port=chrome.runtime.connectNative("com.ghdl.aria2");
+        let result;
+        port.onMessage.addListener(m=>{
+          if(m.type!=="relay")return reject(new Error(m.reason));
+          result=[m.url,m.sources];
+          port.postMessage({action:"stop"});
+        });
+        port.onDisconnect.addListener(()=>result ? resolve(result) : reject(new Error("No relay")));
+        port.postMessage({action:"relay",url});
+      }),file);
+      assert.equal(new URL(address).hostname,"127.0.0.1");
+      console.log("Native handshake and clean shutdown, candidates:",sources);
       await p.fill("#domain","mirror.example");
       await p.click("#add button");
       await p.locator(".item").filter({hasText:"mirror.example"}).getByText("移除").click();
@@ -60,8 +76,9 @@ async function main(){
       assert(await p.evaluate(()=>document.documentElement.scrollWidth<=380));
       await p.setViewportSize({width:1280,height:720});
     }
-    await p.goto(root+"popup.html#queue");
-    assert(await p.isVisible("#queue"));
+    await p.goto(root+"popup.html");
+    assert.equal(await p.locator("#queue").count(),0);
+    assert.match(await p.innerText("#history"),/浏览器下载/);
     await p.goto(repo);
     await p.waitForSelector("#original + button.ghdl-route");
     await p.click("#original");
@@ -71,6 +88,9 @@ async function main(){
     // Only fake the transfer port. The browser has no route to GitHub.
     await worker.evaluate(()=>{
       self.starts=[];
+      self.saves=[];
+      chrome.downloads.download=async args=>self.saves.push(args);
+      chrome.downloads.search=async()=>[{state:"in_progress"}];
       chrome.runtime.connectNative=()=>{
         let deliver;
         return {
@@ -78,16 +98,16 @@ async function main(){
           onDisconnect:{addListener(){}},
           disconnect(){},
           postMessage(msg){
-            if(msg.action==="download"){
+            if(msg.action==="relay"){
               self.starts.push(msg.url);
-              deliver({type:"progress",percent:40,connections:4,rate:"2 MiB"});
+              deliver({type:"relay",url:"http://127.0.0.1:9012/"+"a".repeat(43)+"/asset.txt",sources:3});
             }else deliver({type:"canceled"});
           }
         };
       };
     });
     await p.click(".ghdl-route");
-    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("aria2"));
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("Ctrl + J"));
     assert.deepEqual(await worker.evaluate(()=>self.starts),[file]);
     assert.equal(await p.evaluate(()=>window.originalClicks),1);
     // A page redraw may rebuild the row with the control temporarily disabled.
@@ -100,28 +120,21 @@ async function main(){
     await p.evaluate(()=>document.querySelector("#original").removeAttribute("disabled"));
     await p.waitForSelector("#original + button.ghdl-route:enabled",{timeout:1500});
     await p.click(".ghdl-route");
-    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("已在下载队列"));
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("已在浏览器"));
     assert.deepEqual(await worker.evaluate(()=>self.starts),[file]);
     const queue=await ctx.newPage();
-    await queue.goto(root+"popup.html#queue");
+    await queue.goto(root+"popup.html");
     await queue.waitForSelector('#pageToggle[aria-checked="true"]:enabled');
     await queue.click("#pageToggle");
     await p.waitForFunction(()=>!document.querySelector(".ghdl-route"));
     await p.click("#original");
     assert.equal(await p.evaluate(()=>window.originalClicks),2);
-    assert(await queue.locator("#jobs .local").count());
+    assert.equal(await worker.evaluate(()=>self.saves.length),1);
     await queue.reload();
     await queue.waitForSelector('#pageToggle[aria-checked="false"]:enabled');
-    if(!process.env.EXPECT_NATIVE) await queue.evaluate(()=>{chrome.permissions.request=async()=>true});
     await queue.click("#pageToggle");
     await p.waitForSelector("#original + button.ghdl-route");
     assert.equal(await p.locator(".ghdl-route").count(),1);
-    await queue.getByText("暂停",{exact:true}).click();
-    await queue.getByText("继续",{exact:true}).click();
-    await queue.getByText("暂停",{exact:true}).waitFor();
-    assert.deepEqual(await worker.evaluate(()=>self.starts),[file,file]);
-    await queue.getByText("取消",{exact:true}).click();
-    await queue.locator(".canceled").waitFor();
     // Switch modes, close and reopen the popup, and recover the previous mode.
     await queue.click("#settings");
     await queue.check('input[value="auto"]');
@@ -130,14 +143,12 @@ async function main(){
     await p.waitForFunction(()=>!document.querySelector(".ghdl-route"));
     await queue.reload();
     await queue.waitForSelector('#pageToggle[aria-checked="false"]:enabled');
-    if(!process.env.EXPECT_NATIVE) await queue.evaluate(()=>{chrome.permissions.request=async()=>true});
     await queue.click("#pageToggle");
     await queue.click("#settings");
     await queue.waitForSelector('input[value="auto"]:checked:enabled');
     await p.waitForSelector("#original + button.ghdl-route");
     await queue.check('input[value="button"]');
     await queue.waitForSelector('input[value="button"]:checked:enabled');
-    await worker.evaluate(()=>chrome.storage.local.remove("browserOnly"));
     await queue.close();
     await p.bringToFront();
     // Replace the whole row, including the injected button, as in a page cache restore.
@@ -149,8 +160,8 @@ async function main(){
     await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     assert.equal(await p.locator(".ghdl-route").count(),1);
     await p.click(".ghdl-route");
-    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("aria2"));
-    assert.deepEqual(await worker.evaluate(()=>self.starts),[file,file,file]);
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("已在浏览器"));
+    assert.deepEqual(await worker.evaluate(()=>self.starts),[file]);
     await p.evaluate(()=>document.querySelector("main").append(document.querySelector("#original").cloneNode(true)));
     await p.waitForFunction(()=>document.querySelectorAll("button.ghdl-route").length===2);
     await p.evaluate(()=>document.querySelector('meta[name$="_public"]').content="false");
@@ -170,7 +181,7 @@ async function main(){
     });
     await p.waitForSelector('[data-testid="download-raw-button"] + .ghdl-route:enabled');
     await p.click(".ghdl-route svg");
-    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("aria2"));
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("Ctrl + J"));
     await p.evaluate(()=>document.querySelector('[data-testid="download-raw-button"]').setAttribute("aria-disabled","true"));
     await p.waitForSelector(".ghdl-route:disabled");
     await p.evaluate(()=>document.querySelector('[data-testid="download-raw-button"]').removeAttribute("aria-disabled"));
@@ -178,7 +189,7 @@ async function main(){
     assert.equal(await p.locator(".ghdl-route").count(),1);
     assert.equal(await worker.evaluate(()=>self.starts.at(-1)),"https://raw.githubusercontent.com/Ray-lea/Argus/main/app.js");
     assert.deepEqual(errors,[]);
-    console.log("OK paste, default mode, queue, original click, repeated click, redraw, popup toggle, restore auto, pause, resume, cancel, dynamic, private");
+    console.log("OK paste, default mode, browser history, original click, repeated click, redraw, popup toggle, restore auto, dynamic, private");
   }finally{await ctx.close()}
 }
 main().catch(e=>{console.error(e,errors);process.exitCode=1});

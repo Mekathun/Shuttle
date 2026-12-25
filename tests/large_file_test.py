@@ -16,12 +16,14 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "native"))
 import engine
+import relay
+import http.client
+from urllib.parse import urlsplit
 
 CHUNK = 256 * 1024
 GIB = 1 << 30
 SIZE = 5 * GIB + 123
 SAMPLE = 128 * 1024
-TARGET = "https://github.com/example/fixture/releases/download/v1/big.bin"
 
 
 def data(start, end):
@@ -103,44 +105,56 @@ class LargeFile(unittest.TestCase):
                 expected.update(chunk)
             digest = expected.hexdigest()
 
-            def race(*args, **kwargs):
-                rows = [engine.probe(s.base+str(SIZE), root/"probe", SAMPLE) for s in servers]
-                selected = engine.select(TARGET, rows, digest)
-                self.assertGreaterEqual(len(selected), 2)
-                return selected, digest, rows
-
-            stack.enter_context(patch.object(engine, "race", race))
-            stop = threading.Event()
-            events = []
-
-            def progress(event):
+            stop, paused, ready = threading.Event(),threading.Event(),threading.Event()
+            events, errors = [], []
+            def publish(event):
                 events.append(event)
-                if event["type"] == "progress" and not event.get("phase") and event["percent"] >= 25:
-                    stop.set()
-
-            with self.assertRaises(InterruptedError):
-                engine.run(TARGET, root, stop, progress)
-            self.assertTrue(list((root/".partial").rglob("payload.part.aria2")))
-            print("paused", events[-1], flush=True)
-            for s in servers:
-                s.records.clear()
-            stop.clear()
-            engine.run(TARGET, root, stop, events.append)
-            done = events[-1]
-            self.assertEqual(done["type"], "done")
-            self.assertFalse(any(e["type"] == "retry" for e in events))
-            self.assertTrue(any(e.get("phase") == "checksum" for e in events))
-            self.assertTrue(any(e.get("phase") == "final" for e in events))
+                ready.set()
+            def send():
+                try:
+                    relay.serve("big.bin",[s.base+str(SIZE) for s in servers],0,
+                                lambda:digest,stop,paused,publish)
+                except Exception as exc:
+                    errors.append(exc)
+                    ready.set()
+            thread=threading.Thread(target=send,daemon=True)
+            started=time.monotonic()
+            thread.start()
+            try:
+                self.assertTrue(ready.wait(5))
+                self.assertTrue(events,errors)
+                addr=urlsplit(events[0]["url"])
+                received=hashlib.sha256()
+                for start,end in [(0,GIB+123),(GIB+123,4*GIB+123),(4*GIB+123,SIZE)]:
+                    conn=http.client.HTTPConnection(addr.hostname,addr.port,timeout=90)
+                    try:
+                        paused.clear()
+                        conn.request("GET",addr.path,headers={"Range":f"bytes={start}-{end-1}"})
+                        response=conn.getresponse()
+                        self.assertEqual(response.status,206)
+                        self.assertEqual(response.getheader("Content-Range"),f"bytes {start}-{end-1}/{SIZE}")
+                        while block:=response.read(CHUNK):
+                            received.update(block)
+                    finally:
+                        conn.close()
+                    print("received through",end,flush=True)
+                    if end<SIZE:
+                        paused.set()
+                        time.sleep(.6)
+            finally:
+                stop.set()
+                thread.join(15)
+                if errors:
+                    raise errors[0]
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(received.hexdigest(),digest)
             sent = [sum(n for _, n in s.records) for s in servers]
             high = max(start for s in servers for start, _ in s.records)
-            print("resumed bytes", sent, "max request offset", high, "result", done, flush=True)
+            print("bytes",sent,"max offset",high,"seconds",round(time.monotonic()-started,2),
+                  "SHA-256",digest,flush=True)
             self.assertGreater(high, 4*GIB)
-            self.assertLess(sum(sent), SIZE)
-            self.assertGreaterEqual(sum(n>SAMPLE for n in sent), 2)
-            self.assertEqual((root/"big.bin").stat().st_size, SIZE)
-            self.assertEqual(done["sha256"], digest)
-            self.assertTrue(done["verified"])
-            self.assertGreater(done["peak"], 1)
+            self.assertGreaterEqual(sent[0],SIZE)
+            self.assertEqual(sent[1:],[0,0,0])
 
 
 if __name__ == "__main__":

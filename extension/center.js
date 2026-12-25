@@ -15,14 +15,12 @@ function draw() {
   $("network").textContent=data.network.label;
   $("key").textContent="本机网络编号 · "+data.network.key.slice(0,6);
   $("available").textContent=rows.some(r=>r.seen) ? active.length+" / "+rows.filter(r=>r.enabled).length : "待检测";
-  $("last").textContent=data.last ? new Date(data.last*1000).toLocaleString()+(data.expired?" · 需刷新":"") : "尚未测速";
+  $("last").textContent=data.last ? new Date(data.last*1000).toLocaleString() : "尚未测速";
   $("best").textContent=active[0]?.host || "待检测";
-  $("automatic").checked=data.automatic;
-  $("allowTunnel").checked=data.allowTunnel;
+  $("allowProxy").checked=data.allowProxy;
   $("limit").value=data.limit;
-  const blocked=data.network.tunnel&&!data.allowTunnel;
-  $("scan").disabled=blocked||busy;
-  $("scan").textContent=data.last?"重新测速":"初始化线路";
+  $("scan").disabled=busy;
+  $("path").textContent="跟随浏览器默认目录和另存为设置";
   $("save").disabled=busy;
   $("list").replaceChildren();
   for (const row of rows) {
@@ -50,11 +48,10 @@ function draw() {
     }
     $("list").append(item);
   }
-  tell(blocked?"发现隧道路由，已暂停测速与本地下载。切至直连后请刷新本页，浏览器原站下载仍遵循系统设置。":
-    data.expired?"检测网络与镜像可用性后，飞梭将为当前网络保存线路排名。":"线路记录已加载。实际下载前会复查文件大小与分片支持。",blocked);
+  tell(data.environment+"。仅点击「重新测速」才会更新排名。",!!data.last && (!data.sameNetwork || data.sameProxy===false));
 }
 function changed(){dirty=true;tell("有未保存的更改，请先保存设置。")}
-for(const name of ["limit","automatic","allowTunnel"]) $(name).oninput=changed;
+for(const name of ["limit","allowProxy"]) $(name).oninput=changed;
 $("add").onsubmit=e=>{
   e.preventDefault();
   if(!data||busy)return;
@@ -62,7 +59,7 @@ $("add").onsubmit=e=>{
   if(!/^(?:[a-z0-9-]+\.)+[a-z]{2,24}$/.test(host)||data.rows.some(r=>r.host===host))
     return tell("请输入尚未添加的公开 HTTPS 域名。",true);
   data.rows.push({host,enabled:true,custom:true,speed:0});
-  data.limit=$("limit").value; data.automatic=$("automatic").checked;data.allowTunnel=$("allowTunnel").checked;
+  data.limit=$("limit").value;data.allowProxy=$("allowProxy").checked;
   $("domain").value="";draw();changed();
 };
 async function run(action){
@@ -75,30 +72,33 @@ async function run(action){
   tell(action==="scan"?"正在测试连通性、分片支持与传输速度，请保持此页打开…":action==="save"?"正在保存设置…":"正在检测当前网络…");
   try{
     const settings=action==="save"?{
-      limit:Number($("limit").value),automatic:$("automatic").checked,allowTunnel:$("allowTunnel").checked,
+      limit:Number($("limit").value),allowProxy:$("allowProxy").checked,
       custom:data.rows.filter(r=>r.custom).map(r=>r.host),disabled:data.rows.filter(r=>!r.enabled).map(r=>r.host)
     }:undefined;
     data=await rpc(action,{settings});
     if(data.type!=="profile")throw new Error("请重新安装飞梭本地组件");
-    await chrome.storage.local.set({automatic:data.automatic});
     dirty=false;
     draw();
     if(action==="scan")tell(data.rows.some(r=>r.enabled)?"测速完成，可用镜像 "+$("available").textContent+"。":"镜像均已禁用，将只使用原站。");
-    if(action==="save"&&!(data.network.tunnel&&!data.allowTunnel))tell("设置已保存。新的限速从下一次下载生效。");
+    if(action==="save")tell("已保存，下次下载生效。"+data.environment+"。");
   }catch(e){tell(e.message,true)}
   finally{
     busy=false; document.querySelector(".columns").inert=false;
     $("save").disabled=!data;
-    $("scan").disabled=!data||data.network.tunnel&&!data.allowTunnel;
+    $("scan").disabled=!data;
   }
 }
 $("scan").onclick=()=>run("scan");
 $("save").onclick=()=>run("save");
-$("folder").onclick=()=>rpc("folder").catch(e=>tell(e.message,true));
+$("folder").onclick=()=>chrome.downloads.showDefaultFolder();
+$("history").onclick=e=>{
+  e.preventDefault();
+  chrome.tabs.create({url:navigator.userAgent.includes("Edg/") ? "edge://downloads/" : "chrome://downloads/"});
+};
 try{
   const info=await rpc("ping");
+  if(info.protocol!==3) throw new Error();
   $("engine").textContent=info.available?"aria2c 已连接":"未找到 aria2c";
-  $("path").textContent=info.folder;
   await run("profile");
 }catch{
   $("engine").textContent="未连接";

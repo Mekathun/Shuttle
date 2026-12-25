@@ -26,6 +26,7 @@ jobs:
       - run: python -B tests/native_test.py
       - run: python -B -c "import sys; sys.path.insert(0, 'native'); import engine; print(engine.ARIA)"
       - run: python -B tests/loopback_test.py -v
+      - run: python -B tests/relay_test.py -v
       - run: python -B tools/build.py
       - uses: actions/upload-artifact@v6
         with:

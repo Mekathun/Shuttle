@@ -1,7 +1,5 @@
 import { normalize, canMirror, sameRepoDownload } from "./links.mjs";
-import { chooseSource } from "./mirrors.mjs";
 
-const origins = chrome.runtime.getManifest().optional_host_permissions;
 const patterns = ["*://*.githubusercontent.com/*", "*://github.com/*/*/blob/*",
   "*://github.com/*/*/raw/*", "*://github.com/*/*/releases/download/*",
   "*://github.com/*/*/releases/latest/download/*", "*://github.com/*/*/archive/*",
@@ -13,300 +11,162 @@ chrome.runtime.onInstalled.addListener(async () => {
   chrome.contextMenus.create({ id: "page", title: "用 飞梭 下载当前文件", contexts: ["page"], documentUrlPatterns: patterns });
 });
 
-// Serialize mutations. Slow network probes run outside the queue lock.
-const active = job => ["waiting", "probing", "running", "local"].includes(job.state);
-const ports = new Map();
-let jobs = [];
-let serial = Promise.resolve();
-function update(fn) {
-  const result = serial.then(async () => {
-    const value = await fn();
-    await pump();
-    const recent = jobs.filter(j => !active(j) && j.state !== "paused").slice(-60);
-    jobs = jobs.filter(j => active(j) || j.state === "paused" || recent.includes(j));
-    await chrome.storage.session.set({ jobs });
-    const count = jobs.filter(active).length;
-    const failed = jobs.some(j => j.state === "failed");
-    await chrome.action.setBadgeBackgroundColor({ color: !count && failed ? "#B43C28" : "#126354" });
-    await chrome.action.setBadgeText({ text: count ? String(count) : failed ? "!" : "" });
-    return value;
-  });
-  serial = result.catch(console.error);
-  return result;
+// The native port keeps the MV3 worker alive. Chromium owns the file, UI
+// and task lifecycle. Only active public streams are tracked in memory.
+const streams = new Map();
+const byId = new Map();
+
+function notify(sender, message) {
+  if (!sender?.tab) return;
+  chrome.tabs.sendMessage(sender.tab.id,{action:"ghdl-status",message},
+    {documentId:sender.documentId}).catch(()=>{});
 }
 
-function add(urls, mirrors = false, documentId, local = false) {
-  const seen = new Set(jobs.filter(j => active(j) || j.state === "paused").map(j => j.url));
-  let added = 0;
-  for (const raw of urls) {
-    const url = normalize(raw);
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
-    const eligible = mirrors && canMirror(url);
-    jobs.push({ url, state: "waiting", mirrors: eligible, local: eligible && local, documentId });
-    added++;
-  }
-  return added;
+function report(sender, message) {
+  notify(sender,message);
+  chrome.storage.session.set({downloadError:message});
+  chrome.action.setBadgeText({text:"!"});
 }
 
-function notify(job, message) {
-  if (!job.documentId) return;
-  chrome.tabs.sendMessage(job.tabId, { action: "ghdl-status", message },
-    { documentId: job.documentId }).catch(() => {});
-}
-
-async function start(job, url) {
-  job.host = new URL(url).hostname;
-  job.viaMirror = url !== job.url;
+async function original(url, sender, reason="") {
   try {
-    // Let Chromium honor Content-Disposition (notably signed release assets).
-    job.id = await chrome.downloads.download({ url, conflictAction: "uniquify" });
-    job.state = "running";
-    notify(job, job.viaMirror ? "已选镜像 · " + job.host : "正在从 GitHub 原站下载");
+    await chrome.downloads.download({url});
+    if (reason) notify(sender,reason);
   } catch {
-    if (job.viaMirror && !job.retried) {
-      job.retried = true;
-      return start(job, job.url);
-    }
-    job.state = "failed";
-    job.error = "浏览器未能开始下载";
-    notify(job, job.error + "，请打开 飞梭 队列重试");
+    report(sender,"浏览器未能开始下载，请检查下载设置。");
   }
 }
 
-function localDownload(job) {
-  const port = chrome.runtime.connectNative("com.ghdl.aria2");
-  ports.set(job, port);
-  job.state = "local";
-  job.verifying = false;
-  job.host = "aria2 · 并行测速";
-  notify(job, "aria2 正在同时测试原站和镜像");
-  let accepted = false;
-  port.onMessage.addListener(event => {
-    accepted = true;
-    update(() => {
-      if (ports.get(job) !== port) return;
-      if (event.type === "sources") {
-        job.size = event.size;
-        job.verifying = false;
-        job.sources = event.hosts;
-        job.samples = event.samples;
-        job.host = "aria2 · " + event.hosts.length + " 个来源";
-        notify(job, job.host + " · " + event.hosts[0]);
-        return;
-      }
-      if (event.type === "retry") {
-        if (job.sources) job.resumed=true;
-        job.host = "aria2 · " + event.reason;
-        notify(job, job.host);
-        return;
-      }
-      if (event.type === "progress") {
-        job.percent = event.percent;
-        job.verifying = event.phase === "checksum" || event.phase === "final";
-        if (job.verifying) {
-          job.host = (event.phase === "checksum" ? "aria2 校验" : "计算文件 SHA-256") + " · " + event.percent + "%";
-          return;
-        }
-        if(Number.isFinite(event.bytesPerSecond)){
-          job.history=[...(job.history || []),event.bytesPerSecond].slice(-32);
-        }
-        job.host = "aria2 · " + event.percent + "% · " + event.rate + "/s · " + event.connections + " 连接";
-        return;
-      }
-      ports.delete(job);
-      port.disconnect();
-      if (event.type === "done") {
-        job.state = "done";
-        job.file = event.name;
-        job.sha256 = event.sha256;
-        job.timing = { transfer: event.seconds, total: event.total, peak: event.peak, bytes: event.size };
-        const rate = (event.size / 1e6 / Math.max(event.seconds, .001)).toFixed(2);
-        job.host = "aria2 · " + (job.resumed ? "已续传" : rate + " MB/s") + " · " + event.total.toFixed(1) + " 秒 · " + (event.verified ? "已校验" : "未核对摘要");
-        notify(job, "已保存到下载目录的 飞梭 文件夹 · " + event.name);
-      } else if (event.type === "canceled") {
-        job.state = job.pausing ? "paused" : "canceled";
-        job.host = job.pausing ? "保留分片" : "";
-        job.canceling = false;
-      } else {
-        job.state = "failed";
-        job.error = event.reason || "本地下载失败";
-        notify(job, job.error);
-      }
-    });
-  });
-  port.onDisconnect.addListener(() => {
-    const error = chrome.runtime.lastError;
-    update(() => {
-      if (ports.get(job) !== port) return;
-      ports.delete(job);
-      job.state = job.pausing ? "paused" : job.canceling ? "canceled" : "failed";
-      job.error = !accepted && error ? "本地组件未连接，请检查 飞梭 安装" : "本地组件已断开";
-      if (!job.canceling) notify(job, job.error);
-      else { job.error = ""; job.canceling = false; }
-    });
-  });
-  port.postMessage({ action: "download", url: job.url });
+function closeStream(job) {
+  if (streams.get(job.url)!==job) return;
+  streams.delete(job.url);
+  if (job.id != null) byId.delete(job.id);
+  clearTimeout(job.timer);
+  // Let the host clean up its temporary file before Chromium tears down the port.
+  try { job.port?.postMessage({action:"stop"}); } catch { /* already closed */ }
 }
 
-async function pump() {
-  let slots = 3 - jobs.filter(j => ["probing", "running", "local"].includes(j.state)).length;
-  for (const job of jobs) {
-    if (!slots) break;
-    if (job.state !== "waiting") continue;
-    slots--;
-    if (job.local) {
+function relayURL(value) {
+  if (typeof value !== "string") return false;
+  let parsed;
+  try { parsed = new URL(value); } catch { return false; }
+  return parsed.protocol==="http:" && parsed.hostname==="127.0.0.1" && !!parsed.port &&
+    !parsed.username && !parsed.password && !parsed.search && !parsed.hash &&
+    /^\/[a-zA-Z0-9_-]{43}\/[^/]+$/.test(parsed.pathname);
+}
+
+function stream(url,sender) {
+  if (streams.has(url)) return false;
+  const job={url,sender,started:false};
+  streams.set(url,job);
+  function failed(reason) {
+    if (streams.get(url)!==job) return;
+    closeStream(job);
+    if (job.started) report(sender,reason);
+    else original(url,sender,reason+"，已交给浏览器从原站下载");
+  }
+  try {
+    const port=chrome.runtime.connectNative("com.ghdl.aria2");
+    job.port=port;
+    port.onDisconnect.addListener(()=>{
+      void chrome.runtime.lastError;
+      failed("本地组件已断开");
+    });
+    port.onMessage.addListener(async event=>{
+      if (streams.get(url)!==job) return;
+      if (event.type==="error") return failed(event.reason||"本机中转失败");
+      if (event.type==="route" && job.started) {
+        job.host=event.host;
+        notify(sender,(event.backup ? "正在切换至备用线路 · " : "正在连接 · ")+event.host+" · Ctrl + J 查看");
+        return;
+      }
+      if (event.type!=="relay" || job.started) return;
       try {
-        localDownload(job);
+        if (!relayURL(event.url)) return failed("本机中转地址无效");
+        clearTimeout(job.timer);
+        job.started=true;
+        // Omit filename, saveAs and conflictAction to honor browser preferences.
+        const id=await chrome.downloads.download({url:event.url});
+        if (streams.get(url)!==job) return;
+        job.id=id;
+        byId.set(id,job);
+        notify(sender,"已交给浏览器下载 · "+(job.host || "单源分片")+" · Ctrl + J 查看");
+        // A small download may have completed before the promise resolved.
+        const [item]=await chrome.downloads.search({id});
+        if (!item || item.state!=="in_progress") closeStream(job);
+        else if (item.paused) port.postMessage({action:"pause"});
       } catch {
-        ports.delete(job);
-        job.state = "failed";
-        job.error = "无法启动 aria2，请重新加载插件";
-        notify(job, job.error);
-        slots++;
+        // A dismissed Save As prompt must never start a second download.
+        closeStream(job);
+        notify(sender,"浏览器未开始下载或已取消");
       }
-      continue;
-    }
-    if (job.mirrors && await chrome.permissions.contains({ origins })) {
-      job.state = "probing";
-      chooseSource(job.url, origins, job.retryMirror).catch(() => job.url).then(url => update(async () => {
-        if (job.state !== "probing") return;
-        if (job.retryMirror && url === job.url) {
-          job.state = "failed";
-          job.error = "原站下载失败，未找到一致的镜像";
-          notify(job, job.error);
-        } else await start(job, url);
-      }));
-    } else {
-      await start(job, job.url);
-      if (job.state === "failed") slots++;
-    }
+    });
+    job.timer=setTimeout(()=>failed("本地组件启动超时"),15000);
+    port.postMessage({action:"relay",url});
+  } catch {
+    failed("本地组件未连接");
   }
+  return true;
 }
 
-async function finish(job, state, error) {
-  if (state === "complete") job.state = "done";
-  else if (error === "USER_CANCELED") job.state = "canceled";
-  else if (job.mirrors && !job.retried && /^(NETWORK_(FAILED|TIMEOUT|DISCONNECTED|SERVER_DOWN)|SERVER_(FAILED|BAD_CONTENT|UNREACHABLE|CONTENT_LENGTH_MISMATCH))$/.test(error)) {
-    job.retried = true;
-    delete job.id;
-    if (job.viaMirror) await start(job, job.url);
-    else {
-      job.retryMirror = true;
-      job.state = "waiting";
-      notify(job, "原站下载中断，正在尝试镜像");
-    }
-  } else {
-    job.state = "failed";
-    job.error = error || "下载中断";
-    notify(job, "下载中断，请打开 飞梭 队列查看");
+chrome.downloads.onChanged.addListener(delta=>{
+  const job=byId.get(delta.id);
+  if (!job) return;
+  if (["complete","interrupted"].includes(delta.state?.current)) {
+    closeStream(job);
+  } else if (delta.paused) {
+    try { job.port.postMessage({action:delta.paused.current?"pause":"resume"}); }
+    catch { closeStream(job); }
   }
+});
+chrome.downloads.onErased.addListener(id=>{
+  const job=byId.get(id);
+  if(job) closeStream(job);
+});
+
+function submit(raw, accelerate, sender) {
+  const url=normalize(raw);
+  if (!url) return false;
+  if (accelerate && canMirror(url)) return stream(url,sender);
+  original(url,sender);
+  return true;
 }
 
-// Recover after the Manifest V3 worker goes idle. Session storage is cleared
-// when the browser exits, so don't persist signed URLs to extension disk storage.
-update(async () => {
-  jobs = (await chrome.storage.session.get("jobs")).jobs || [];
-  for (const job of jobs) {
-    if (job.state === "probing") job.state = "waiting";
-    if (job.state === "local") {
-      job.state = "failed";
-      job.error = "本地下载中断，请重新提交";
-    }
-    if (job.state !== "running") continue;
-    const [item] = await chrome.downloads.search({ id: job.id });
-    if (item?.state !== "in_progress") await finish(job, item?.state, item?.error);
-  }
+chrome.contextMenus.onClicked.addListener(info=>{
+  submit({link:info.linkUrl,src:info.srcUrl,page:info.pageUrl}[info.menuItemId],false);
 });
 
-chrome.downloads.onChanged.addListener(delta => {
-  if (!["complete", "interrupted"].includes(delta.state?.current)) return;
-  update(async () => {
-    const job = jobs.find(j => j.state === "running" && j.id === delta.id);
-    if (job) await finish(job, delta.state.current, delta.error?.current);
-  });
-});
-chrome.downloads.onErased.addListener(id => update(() => {
-  jobs = jobs.filter(j => j.id !== id);
-}));
-chrome.contextMenus.onClicked.addListener(info => {
-  const url = { link: info.linkUrl, src: info.srcUrl, page: info.pageUrl }[info.menuItemId];
-  update(() => add([url]));
-});
-
-chrome.runtime.onMessage.addListener((msg, sender, respond) => {
-  if (msg.action === "github-download" && sender.tab && sender.frameId === 0 &&
-      sameRepoDownload(sender.url, msg.url)) {
-    update(async () => {
-      const { shuttleMode = "button", browserOnly } = await chrome.storage.local.get(["shuttleMode", "browserOnly"]);
-      const local = !browserOnly && typeof chrome.runtime.connectNative === "function";
-      if (!["auto", "button"].includes(shuttleMode) ||
-          (msg.native && shuttleMode !== "auto") || (!local && !await chrome.permissions.contains({ origins })))
-        return { disabled: true };
-      const added = add([msg.url], true, sender.documentId, local);
-      if (added) jobs.at(-1).tabId = sender.tab.id;
-      return { added };
-    }).then(respond, () => respond({ error: true }));
+chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
+  if(msg.action==="github-download" && sender.tab && sender.frameId===0 &&
+      sameRepoDownload(sender.url,msg.url)){
+    chrome.storage.local.get("shuttleMode").then(({shuttleMode="button"})=>{
+      if (!["auto","button"].includes(shuttleMode) || (msg.native && shuttleMode!=="auto"))
+        return respond({disabled:true});
+      respond({added:Number(submit(msg.url,true,sender))});
+    }).catch(()=>respond({error:true}));
     return true;
   }
-  if (![chrome.runtime.getURL("popup.html"), chrome.runtime.getURL("center.html")].includes(sender.url?.split("#")[0])) return;
-  update(async () => {
-    if (msg.action === "add") return { added: add(msg.urls, msg.mirrors, undefined, msg.local === true) };
-    if (msg.action === "clear") jobs = jobs.filter(j=>active(j) || j.state==="paused");
-    if (msg.action === "resume") {
-      const job = jobs.find(j => j.url === msg.url && j.state === "paused");
-      if (job && !jobs.some(j=>active(j) && j.url===msg.url)) {
-        job.state = "waiting";
-        job.resumed = true;
-        job.pausing = false;
-      }
-    }
-    if (msg.action === "cancel" || msg.action === "pause") {
-      const job = jobs.find(j => j.url === msg.url && (active(j) || j.state === "paused"));
-      if (job?.state === "running") await chrome.downloads.cancel(job.id);
-      else if (job?.state === "local") {
-        if (job.verifying && msg.action === "pause") return {};
-        job.pausing = msg.action === "pause";
-        job.canceling = true;
-        ports.get(job)?.postMessage({ action: "cancel" });
-      }
-      else if (job) job.state = "canceled";
-    }
-    return {};
-  }).then(respond, () => respond({ error: true }));
-  return true;
+  if(sender.url?.split("#")[0]!==chrome.runtime.getURL("popup.html")) return;
+  if(msg.action==="add" && Array.isArray(msg.urls)){
+    let added=0;
+    for(const raw of new Set(msg.urls)) if(submit(raw,msg.mirrors===true)) added++;
+    respond({added});
+  }
 });
 
-// Only schedule external probes after explicit opt-in in the line manager.
-if (chrome.alarms) {
-  let running = false;
-  async function maintain(quick = false) {
-    if (running || jobs.some(active)) return;
-    running = true;
-    try {
-      const { automatic } = await chrome.storage.local.get("automatic");
-      if (automatic) await chrome.runtime.sendNativeMessage("com.ghdl.aria2", { action:"maintenance", quick });
-    } catch { /* Show native status the next time the popup opens. */ }
-    finally { running = false; }
-  }
-  chrome.alarms.onAlarm.addListener(a => {
-    if (a.name === "routes") maintain(Date.now() - a.scheduledTime > 90000);
-  });
-  chrome.runtime.onStartup.addListener(() => maintain(true));
+// Remove the pre-0.1.2 route alarm, including after an unpacked upgrade.
+if(chrome.alarms){
+  chrome.alarms.clear("routes");
   chrome.alarms.onAlarm.addListener(async a=>{
-    if (a.name!=="updates" || !chrome.runtime.getManifest().homepage_url) return;
+    if(a.name!=="updates" || !chrome.runtime.getManifest().homepage_url) return;
     const {autoUpdate}=await chrome.storage.local.get("autoUpdate");
-    if (!autoUpdate) return;
-    try {
+    if(!autoUpdate) return;
+    try{
       const reply=await chrome.runtime.sendNativeMessage("com.ghdl.aria2",{action:"updates"});
       if(reply?.configured) await chrome.storage.local.set({latestBeta:reply});
-    } catch { /* Manual check in the options page reports errors. */ }
+    }catch{}
   });
   chrome.alarms.get("updates").then(alarm=>{
-    if (!alarm) chrome.alarms.create("updates",{periodInMinutes:1440});
+    if(!alarm) chrome.alarms.create("updates",{periodInMinutes:1440});
   });
-  chrome.alarms.get("routes").then(alarm => {
-    if (!alarm) chrome.alarms.create("routes", { periodInMinutes:10 });
-  });
-  self.addEventListener("online", () => maintain(true));
 }

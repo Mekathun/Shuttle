@@ -1,8 +1,6 @@
-import hashlib
 import pathlib
 import sys
 import tempfile
-import threading
 import unittest
 from unittest.mock import patch
 
@@ -16,12 +14,6 @@ URL = "https://github.com/test/project/releases/download/v1/item.exe"
 
 
 class NativeTests(unittest.TestCase):
-    def test_large_checksum_progress(self):
-        complete = "[#90ae05 5368709243B/5368709243B(100%) CN:0]"
-        self.assertIsNone(engine.checksum_position(complete))
-        self.assertEqual(engine.checksum_position(complete+" [Checksum:#90ae05 4294967297B/53687"),4294967297)
-        self.assertEqual(engine.checksum_position("[Checksum: 42/512]"),42)
-
     def test_chocolatey_shim_is_not_the_download_process(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -74,65 +66,24 @@ class NativeTests(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 engine.validate(bad)
 
-    def test_consensus_and_speed(self):
-        def row(host, speed, prefix="abc"):
-            return dict(url=host, size=1024, speed=speed, prefix=prefix)
-        a, b, rogue = row("a", 900), row("b", 850), row("r", 3000, "def")
-        self.assertEqual(engine.select(URL, [b, rogue, a, row(URL, 50)], None), [a,b])
-        self.assertEqual(engine.select(URL, [a, rogue], None), [])
-        self.assertEqual(engine.select(URL, [a], "known"), [a])
-        self.assertEqual(engine.select(URL, [b, a, row(URL, 30, "xyz")], None)[0]["url"], URL)
+    def test_release_digest(self):
+        digest="9"*64
+        result=SimpleNamespace(returncode=0,stdout=json.dumps({
+            "assets":[dict(name="item.exe",digest="sha256:"+digest)]}).encode())
+        with patch.object(engine,"curl",return_value=result) as curl:
+            self.assertEqual(engine.fetch_digest(URL),digest)
+            self.assertEqual(curl.call_count,2)
+            result.stdout=b'{"assets":[]}'
+            self.assertIsNone(engine.fetch_digest(URL))
+            self.assertIsNone(engine.fetch_digest("https://raw.githubusercontent.com/o/r/main/file"))
 
-    def test_integrity_and_filename(self):
-        rows = [dict(host="ghfast.top", size=3, prefix="x", speed=1024, sample=3)]
-        def fake_transfer(rows, folder, *args):
-            (folder/"payload.part").write_bytes(b"abc")
-            return 1.0, 3
-        with tempfile.TemporaryDirectory() as directory, patch.object(engine, "transfer", fake_transfer), \
-                patch.object(engine, "race") as race, patch.object(engine, "ARIA", "mock"):
-            root = pathlib.Path(directory)
-            def run():
-                messages = []
-                engine.run(URL, root, threading.Event(), messages.append)
-                return messages[-1]
-            race.return_value = rows, "0"*64, rows
-            with self.assertRaises(RuntimeError):
-                run()
-            self.assertFalse((root/"item.exe").exists())
-            race.return_value = rows, None, rows
-            self.assertEqual(run()["name"], "item.exe.unverified")
-            race.return_value = rows, hashlib.sha256(b"abc").hexdigest(), rows
-            self.assertTrue(run()["verified"])
-            self.assertEqual(run()["name"], "item (1).exe")
-
-    def test_probe_respects_cancel(self):
-        with patch.object(engine, "race", return_value=([], None, [])), patch.object(engine, "ARIA","mock"):
-            stop = threading.Event()
-            stop.set()
-            with self.assertRaises(InterruptedError):
-                engine.run(URL, None, stop, print)
-
-    def test_no_progress_retries_once_then_stops(self):
-        rows = [dict(host="a", size=3, prefix="x", speed=1024, sample=3)]
-        with tempfile.TemporaryDirectory() as directory, patch.object(engine, "ARIA", "mock"), \
-                patch.object(engine, "race", return_value=(rows, None, rows)) as race, \
-                patch.object(engine, "transfer", side_effect=engine.Stalled("timeout")) as transfer:
-            messages = []
-            with self.assertRaisesRegex(RuntimeError, "续传仍无进展"):
-                engine.run(URL, pathlib.Path(directory), threading.Event(), messages.append)
-            self.assertEqual(race.call_count, 2)
-            self.assertEqual(transfer.call_count, 2)
-            self.assertEqual([m["type"] for m in messages], ["sources", "retry", "sources"])
-
-    def test_no_resume_if_content_changes(self):
-        def rows(prefix):
-            return [dict(host="a", size=3, prefix=prefix, speed=1024, sample=3)]
-        with tempfile.TemporaryDirectory() as directory, patch.object(engine, "ARIA", "mock"), \
-                patch.object(engine, "race", side_effect=[(rows("old"), None, []), (rows("new"), None, [])]), \
-                patch.object(engine, "transfer", side_effect=engine.Stalled("timeout")) as transfer:
-            with self.assertRaisesRegex(RuntimeError, "未找到与原文件一致"):
-                engine.run(URL, pathlib.Path(directory), threading.Event(), lambda msg: None)
-            self.assertEqual(transfer.call_count, 1)
+    def test_proxy_policy(self):
+        self.addCleanup(engine.set_proxy,{})
+        with patch.dict(engine.os.environ, {"HTTP_PROXY":"http://proxy.example:1","NO_PROXY":"test"}):
+            engine.set_proxy({})
+            self.assertFalse(any(key.lower().endswith("_proxy") for key in engine.ENV))
+            engine.set_proxy({"https":"http://proxy.example:2"})
+            self.assertEqual(engine.ENV["https_proxy"],"http://proxy.example:2")
 
 
 if __name__ == "__main__":

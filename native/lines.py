@@ -9,11 +9,16 @@ import socket
 import sqlite3
 import subprocess
 import time
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "Shuttle"
-TTL = 6 * 3600
 REFERENCE = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
+
+
+def proxy_settings():
+    # WinINET static proxy or environment settings. A system TUN routes below this layer.
+    return {k:v for k,v in urllib.request.getproxies().items() if k in ("http","https","all","no")}
 
 
 def network():
@@ -78,16 +83,23 @@ def connect():
 
 class Profile:
     def __init__(self, defaults, net=None):
-        self.net = net or network()
+        try:
+            self.net = net or network()
+        except (RuntimeError,OSError,subprocess.TimeoutExpired,ValueError):
+            # Reading a local network label must not block a download.
+            self.net = dict(key="unknown",tunnel=None,label="网络未知")
         self.key = self.net["key"]
         self.defaults = list(defaults)
         self.db = connect()
         self.options = {k:json.loads(v) for k,v in self.db.execute("SELECT * FROM config")}
         self.hosts = list(dict.fromkeys(self.defaults+self.options.get("custom", [])))
         self.enabled = [h for h in self.hosts if h not in self.options.get("disabled", [])]
-        self.last = self.options.get("scan:"+self.key,0)
+        scans = [(value, key[5:]) for key,value in self.options.items() if key.startswith("scan:")]
+        self.last, self.ranked_key = max(scans,default=(0,self.key))
+        self.allow_proxy = self.options.get("allowProxy",True)
+        self.proxy = proxy_settings() if self.allow_proxy else {}
+        self.proxy_key = self.proxy_fingerprint()
         self.limit = self.options.get("limit",0)
-        self.stats = HOME/(self.key+".stats")
 
     def save(self, settings):
         custom = list(dict.fromkeys(custom_name(x) for x in settings.get("custom", [])))
@@ -99,32 +111,52 @@ class Profile:
             raise ValueError("限速应在 0～1000000 KiB/s 之间")
         with self.db:
             for key,value in dict(custom=custom,disabled=disabled,limit=limit,
-                    automatic=bool(settings.get("automatic")), allowTunnel=bool(settings.get("allowTunnel"))).items():
+                    allowProxy=bool(settings.get("allowProxy",self.allow_proxy))).items():
                 self.db.execute("INSERT OR REPLACE INTO config VALUES(?,?)",(key,json.dumps(value)))
-            if custom!=self.options.get("custom",[]) or disabled!=self.options.get("disabled",[]):
-                self.db.execute("DELETE FROM config WHERE name LIKE 'scan:%'")
         self.db.close()
         self.__init__(self.defaults,self.net)
 
+    def proxy_fingerprint(self):
+        flags = [self.allow_proxy, self.proxy, self.net["tunnel"]]
+        return hashlib.sha256(json.dumps(flags,sort_keys=True).encode()).hexdigest()[:16]
+
     def guard(self):
-        if self.net["tunnel"] and not self.options.get("allowTunnel"):
-            raise RuntimeError("检测到隧道路由，已阻止联网。请检查网络或在线路中心调整设置。")
+        # Each Native Messaging request runs in its own host process.
+        import engine
+        engine.set_proxy(self.proxy)
+
+    def sources(self, url):
+        ranked = [r for r in self.rows() if r["enabled"] and r["seen"] and not r["failures"] and r["speed"]]
+        # A first run without samples uses only GitHub until a manual scan.
+        return ["https://"+r["host"]+"/"+url for r in ranked[:3]]+[url]
 
     def rows(self):
-        by_host = {r["host"]:dict(r) for r in self.db.execute("SELECT * FROM scores WHERE net=?", (self.key,))}
+        by_host = {r["host"]:dict(r) for r in self.db.execute("SELECT * FROM scores WHERE net=?", (self.ranked_key,))}
         result=[]
         for h in self.hosts:
             row=by_host.get(h,dict(speed=0, failures=0, seen=0,ping=0))
-            weight = .5 if time.time()-row["seen"]>TTL else 1
             result.append(dict(host=h, custom=h not in self.defaults, enabled=h in self.enabled,
                 speed=round(row["speed"]),ping=row["ping"],seen=row["seen"],failures=row["failures"],
-                score=round(weight*row["speed"]/(1+row["failures"]*2))))
+                score=round(row["speed"]/(1+row["failures"]*2))))
         return sorted(result,key=lambda r:(r["enabled"],r["score"],-r["failures"]),reverse=True)
 
     def report(self):
-        return dict(type="profile",network=self.net, rows=self.rows(), last=self.last,
-            limit=self.limit, automatic=self.options.get("automatic",False),
-            allowTunnel=self.options.get("allowTunnel",False), expired=time.time()-self.last>TTL)
+        same_net = bool(self.last and self.key!="unknown" and self.key==self.ranked_key)
+        saved = self.options.get("scanProxy:"+self.ranked_key)
+        same_proxy = saved==self.proxy_key if saved else None
+        if not self.last:
+            environment = "尚未测速，当前使用原站"
+        elif self.key=="unknown":
+            environment = "网络未知，沿用上次排名"
+        elif not same_net or same_proxy is False:
+            environment = "环境变化，沿用上次排名"
+        elif same_proxy is None:
+            environment = "网络一致，旧版代理状态未知"
+        else:
+            environment = "与上次测速环境一致"
+        return dict(type="profile", network=self.net, rows=self.rows(), last=self.last,
+            limit=self.limit, allowProxy=self.allow_proxy, environment=environment,
+            sameNetwork=same_net, sameProxy=same_proxy)
 
     def record(self, hosts, results, ping=None):
         valid = {r["host"]:r for r in results}
@@ -143,8 +175,8 @@ class Profile:
                     failures=CASE WHEN excluded.speed=0 THEN min(failures+1,5) ELSE 0 END,
                     seen=excluded.seen""",(self.key,host,speed,ms,int(not speed),now))
 
-    def scan(self, probe, quick=False, stop=None):
-        # Coalesce simultaneous first downloads on the same network.
+    def scan(self, probe, stop=None):
+        # Coalesce overlapping manual scans on the same network.
         import msvcrt
         started=int(time.time())
         with (HOME/(self.key+".scan")).open("a+b") as lock:
@@ -160,15 +192,14 @@ class Profile:
                 raise RuntimeError("线路测速正在进行，请稍后再试")
             last=self.db.execute("SELECT value FROM config WHERE name=?",("scan:"+self.key,)).fetchone()
             if last and int(last[0])>=started and int(last[0])>self.last:
-                self.last=int(last[0])
+                self.db.close()
+                self.__init__(self.defaults,self.net)
                 return self.report()
-            return self._scan(probe,quick,stop)
+            return self._scan(probe,stop)
 
-    def _scan(self, probe, quick, stop):
+    def _scan(self, probe, stop):
         self.guard()
         hosts = [r["host"] for r in self.rows() if r["enabled"]]
-        if quick:
-            hosts=hosts[:6]
         import tempfile
         with tempfile.TemporaryDirectory() as temp, ThreadPoolExecutor(max_workers=8) as pool:
             def batch(names, size):
@@ -185,16 +216,19 @@ class Profile:
             shortlist=[r["host"] for r in alive[:8]]
             medium=sorted(batch(shortlist,256*1024),key=lambda r:-r["speed"])
             top=[r["host"] for r in medium[:4]]
-            full=batch(top,1024*1024) if not quick else []
+            full=batch(top,1024*1024)
             winners={r["host"]:r for r in alive+medium+full}
             for host in top:
-                if not quick and not any(r["host"]==host for r in full):
+                if not any(r["host"]==host for r in full):
                     winners.pop(host,None)
             for host in shortlist:
                 if not any(r["host"]==host for r in medium):
                     winners.pop(host,None)
             self.record(hosts,list(winners.values()),{r["host"]:r["ms"] for r in alive})
         self.last=int(time.time())
+        self.ranked_key=self.key
+        self.options["scanProxy:"+self.key]=self.proxy_key
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO config VALUES(?,?)",("scan:"+self.key,str(self.last)))
+            self.db.execute("INSERT OR REPLACE INTO config VALUES(?,?)",("scanProxy:"+self.key,json.dumps(self.proxy_key)))
         return self.report()

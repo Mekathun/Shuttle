@@ -23,7 +23,7 @@ def install(folder):
     raw = hashlib.sha256(str(folder).encode("utf-16le")).hexdigest()[:32]
     ext_id = "".join(chr(97+int(x,16)) for x in raw)
     HOME.mkdir(parents=True, exist_ok=True)
-    for file in ("engine.py", "host.py", "lines.py", "updates.py"):
+    for file in ("engine.py", "host.py", "lines.py", "updates.py", "relay.py"):
         shutil.copyfile(HERE/file, HOME/file)
     if (HERE/"release.json").exists():
         shutil.copyfile(HERE/"release.json",HOME/"release.json")
@@ -47,7 +47,7 @@ if __name__ == "__main__":
                     winreg.DeleteKey(winreg.HKEY_CURRENT_USER, path)
             except FileNotFoundError:
                 pass
-        for filename in ("engine.py", "host.py", "lines.py", "updates.py", "release.json", "launch.cmd", MANIFEST.name):
+        for filename in ("engine.py", "host.py", "lines.py", "updates.py", "relay.py", "release.json", "launch.cmd", MANIFEST.name):
             (HOME/filename).unlink(missing_ok=True)
         print("Shuttle native host removed")
     else:

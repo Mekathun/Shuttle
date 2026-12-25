@@ -49,7 +49,7 @@ def verify(package):
         res=subprocess.run([str(Path(tmp)/"runtime/python.exe"),"-I","-B","-u","native/host.py"],
             input=struct.pack("<I",len(req))+req,cwd=tmp,stdout=subprocess.PIPE,check=True)
         reply=json.loads(res.stdout[4:])
-        if reply.get("protocol")!=2:
+        if reply.get("protocol")!=3:
             raise RuntimeError(reply)
         req=b'{"action":"profile"}'
         res=subprocess.run([str(Path(tmp)/"runtime/python.exe"),"-I","-B","-u","native/host.py"],

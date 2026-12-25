@@ -11,8 +11,6 @@
 #results .list { max-height:97px }
 #editor { padding-bottom:8px }
 #editor #tip { margin-top:10px }
-.row progress { width:100%; height:7px; accent-color:var(--blue); margin-top:4px }
-#jobs .info small { white-space:normal; overflow-wrap:anywhere }
 :root { font: 13px/1.5 "Microsoft YaHei UI", "Segoe UI", sans-serif; color:#17283c; background:white; --blue:#145de0; --line:#e1e7ef; --muted:#60728a }
 body { margin:0; width:408px }
 header,nav,.line,.row,label,button { display:flex; align-items:center }
@@ -32,7 +30,6 @@ nav button[aria-pressed=true] { border-color:var(--blue); color:var(--blue) }
 .mode { margin:10px 0; padding:12px; border:1px solid var(--line); border-radius:10px; font-weight:600 }
 .mode:has(:checked) { border-color:var(--blue); background:#f2f7ff }
 .mode small { display:block; margin-top:3px }
-#count { border-radius:12px; padding:0 7px; font-size:11px; background:#edf3fc }
 main { padding:14px 18px 18px }
 .line { justify-content:space-between; min-height:25px; margin-bottom:6px; font-weight:600 }
 .text { color:var(--blue); font-size:12px; padding:4px 6px }
@@ -49,18 +46,16 @@ input { accent-color:var(--blue); margin:0 8px 0 0; width:15px; height:15px; fle
 label { cursor:pointer }
 small,p { font-size:12px; color:var(--muted); font-weight:400 }
 p { margin:6px 0 0; line-height:18px }
-.list,#jobs { overflow:auto; overscroll-behavior:contain; max-height:116px; border-block:1px solid var(--line) }
-#jobs { max-height:340px }
+.list { overflow:auto; overscroll-behavior:contain; max-height:116px; border-block:1px solid var(--line) }
 .row { padding:8px 3px; gap:4px }
 .row+.row { border-top:1px solid #f0f3f8 }
 label.row:hover { background:#f5f8fd }
 .info { flex:1; min-width:0 }
 .info>* { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
 .info b { font-weight:600 }
-.done small { color:#09745c }
-.failed small,#notice { color:#a83c24 }
+#notice.success { color:var(--blue) }
+#notice { color:#a83c24 }
 #notice:not(:empty) { padding:0 18px 14px; font-size:12px }
-.empty { text-align:center; padding:50px 0; color:var(--muted) }
 :root {--blue:#076b5b;--line:#dfe9e7;--muted:#566c69;color:#132f2b}
 header {padding-bottom:8px;gap:7px;flex-wrap:wrap}
 h1{font-size:19px;letter-spacing:0;color:inherit}
@@ -76,10 +71,9 @@ h1{font-size:19px;letter-spacing:0;color:inherit}
 @media(prefers-reduced-motion:reduce){#pageToggle i::after{transition:none}}
 .icon {margin-left:0}
 #center{color:#096957; margin:0 0 10px; background:#ebf8f3;border:1px solid #c6e9de;width:100%;font-size:12px}
-#center.blocked{color:#89500a;background:#fff6e7;border-color:#f0deb7}
 .arrow {margin-left:auto;font-size:18px;line-height:16px}
 .signal {font-size:11px;letter-spacing:1px}
-#scan,.icon,#direct,button:hover,#count,textarea {background:#f1f6f5}
+#scan,.icon,#direct,button:hover,textarea {background:#f1f6f5}
 #scan:hover,#direct:hover, .mode:has(:checked) {background:#def4ed}
 #go:hover {background:#064d43}
 textarea:focus {box-shadow:0 0 0 3px #d0f3ea;outline:none}
@@ -88,19 +82,10 @@ textarea:focus {box-shadow:0 0 0 3px #d0f3ea;outline:none}
 #enable{font-weight:400}
 @media (prefers-color-scheme:dark){
 :root{--blue:#63e2c7;--line:#314643;--muted:#adbfbb;color:#eef9f6;background:#101c1b;color-scheme:dark}
-#connection.ready,.done small{color:#75e9c6}
-#connection.problem,.failed small,#notice{color:#ffb5a4}
-#scan,.icon,#direct,button:hover,#count,textarea,.beta,#center,#go:disabled {background:#203331;color:inherit;border-color:var(--line)}
+#connection.ready{color:#75e9c6}
+#connection.problem,#notice{color:#ffb5a4}
+#scan,.icon,#direct,button:hover,textarea,.beta,#center,#go:disabled {background:#203331;color:inherit;border-color:var(--line)}
 #scan:hover,#direct:hover, .mode:has(:checked),label.row:hover{background:#1f4640}
-#center.blocked{background:#3e311c;color:#ffda96;border-color:#655032}
 #go{color:#082722}#go:hover{background:#87e5cc}
 textarea:focus{box-shadow:none}.row+.row{border-color:var(--line)}
 }
-
-#jobs details{padding:0 3px 9px;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
-#jobs summary{cursor:pointer;color:var(--blue);margin:0 0 4px}
-#jobs details+.row{border-top:1px solid var(--line)}
-#jobs code{display:block;margin-top:5px;font-size:11px;user-select:all}
-.rates{display:flex;gap:3px;height:42px;align-items:end;border-bottom:1px solid var(--line);margin-block:6px}
-.rates i{flex:1;max-width:10px;background:var(--blue);border-radius:2px 2px 0 0}
-body:has(#queue:not([hidden])){margin-inline:auto}

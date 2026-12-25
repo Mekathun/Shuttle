@@ -85,7 +85,7 @@
       path.setAttribute("d","M2 4h19l-4 4H2zm4 6h16L11 21v-6H6z");
       svg.append(path);
       button.append(svg, "飞梭下载");
-      button.title = "公开文件将通过第三方镜像测速并分片下载";
+      button.title = "使用上次测速最快的可用镜像，故障时自动切源";
       control.after(button);
       targets.set(button, control);
     }
@@ -146,14 +146,14 @@
     if (!url || disabled(control)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    show("正在选择下载来源…");
+    show("正在连接本机中转…");
     try {
       const response = await chrome.runtime.sendMessage({ action: "github-download", url, native: !button });
       if (!mode) return;
       if (response.disabled) {
         show("请在飞梭中检查授权，或点击原下载入口");
       } else if (response.error) throw new Error();
-      else if (!response.added) show("此文件已在下载队列中");
+      else if (!response.added) show("此文件已在浏览器中下载");
     } catch {
       if (mode) show("插件连接中断，请刷新页面或按住 Ctrl 点击原链接");
     } finally {
