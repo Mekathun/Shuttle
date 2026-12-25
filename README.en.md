@@ -70,6 +70,13 @@ python -B tools/build.py
 
 The loopback suite serves a generated 16 MiB sample on 127.0.0.1 through 127.0.0.3. To serve a local file instead, set `SHUTTLE_FIXTURE`. The sample is never executed. For browser tests install playwright-core, set `CHROME` to Chrome for Testing and run `node tests/browser.cjs`. Set `EXPECT_NATIVE=1` and pass the registered extension directory as the first argument to check the installed host.
 
-Build output goes to `dist/`. GitHub Actions tests matching v0.1.x tags and creates draft prereleases. Builds with `GITHUB_REPOSITORY` set include the corresponding update source.
+Build output goes to `dist/`. GitHub Actions tests matching v0.1.x tags and creates a draft release. After review, publish the new version as Latest and keep Beta in the title. Builds with `GITHUB_REPOSITORY` set include the corresponding update source.
 
-Page controls were inspired by [GitHub 中文化](https://github.com/setube/github-chinese) and task details by [AriaNg](https://github.com/mayswind/AriaNg). [Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party notices](NOTICE.md)
+[Changelog](CHANGELOG.md) · [MIT license](LICENSE) · [Third-party notices](NOTICE.md)
+
+## Acknowledgements
+
+Thanks to the projects that inspired Shuttle’s interface.
+
+- [GitHub 中文化](https://github.com/setube/github-chinese) inspired the separate button beside GitHub’s download links.
+- [AriaNg](https://github.com/mayswind/AriaNg) inspired the task details and speed history.

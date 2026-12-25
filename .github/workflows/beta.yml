@@ -44,7 +44,9 @@ jobs:
         with:
           name: shuttle-beta
           path: dist
-      - name: Draft prerelease for review
+      - name: Draft Beta release for review
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease --generate-notes
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+          --verify-tag --draft --title "$GITHUB_REF_NAME Beta · 飞梭 Shuttle" --generate-notes

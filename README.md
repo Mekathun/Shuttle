@@ -78,6 +78,13 @@ python -B tools/build.py
 
 回环测试默认生成 16 MiB 样本，也可将 `SHUTTLE_FIXTURE` 指向本地大文件。仅绑定 127.0.0.1 至 127.0.0.3，不执行样本。浏览器测试另需 playwright-core 和 Chrome for Testing，将 `CHROME` 设为可执行文件路径，运行 `node tests/browser.cjs`。如需检查已注册组件，将 `EXPECT_NATIVE` 设为 1，并传入对应的 extension 绝对路径作为第一个参数。
 
-构建输出在 `dist/`。GitHub Actions 对匹配版本的 `v0.1.x` 标签运行测试并创建预发布草稿。设置 `GITHUB_REPOSITORY` 的构建会写入对应仓库的更新地址。
+构建输出在 `dist/`。GitHub Actions 对匹配版本的 `v0.1.x` 标签运行测试并创建发布草稿。审核通过后，将新版本发布为 Latest，标题保留 Beta 标识。设置 `GITHUB_REPOSITORY` 的构建会写入对应仓库的更新地址。
 
-页面入口参考 [GitHub 中文化](https://github.com/setube/github-chinese)，任务详情参考 [AriaNg](https://github.com/mayswind/AriaNg)。[版本记录](CHANGELOG.md) · [MIT 许可](LICENSE) · [第三方说明](NOTICE.md)
+[版本记录](CHANGELOG.md) · [MIT 许可](LICENSE) · [第三方说明](NOTICE.md)
+
+## 致谢
+
+感谢以下项目为飞梭的交互设计提供灵感。
+
+- [GitHub 中文化](https://github.com/setube/github-chinese) 让我们想到在 GitHub 原下载入口旁增加独立按钮。
+- [AriaNg](https://github.com/mayswind/AriaNg) 为下载任务详情和速度历史的展示提供了参考。
