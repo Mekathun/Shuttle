@@ -95,7 +95,9 @@ function details(job, parent){
   if(!job.sources?.length && !job.sha256)return;
   const box=document.createElement("details");
   const summary=document.createElement("summary");
-  summary.textContent=(job.sources?.length || 0)+" 个来源 · 传输详情";
+  const size = job.size >= 2**30 ? (job.size/2**30).toFixed(2)+" GiB · " :
+    job.size ? (job.size/2**20).toFixed(2)+" MiB · " : "";
+  summary.textContent=size+(job.sources?.length || 0)+" 个来源 · 传输详情";
   const key=job.url+"#"+jobs.indexOf(job);
   box.open=expanded.has(key);
   box.ontoggle=()=>box.open ? expanded.add(key) : expanded.delete(key);
@@ -171,7 +173,7 @@ function renderJobs(items) {
         else await request({ action: "cancel", url: job.url });
       } catch { notice("操作失败，请按 Ctrl + J 检查浏览器下载记录。"); }
     };
-    if (job.state==="local" && !job.canceling) {
+    if (job.state==="local" && !job.canceling && !job.verifying) {
       const pause=document.createElement("button");
       pause.className="text";
       pause.textContent="暂停";
@@ -217,6 +219,7 @@ async function checkNative() {
     detail = outdated ? "请重新加载 飞梭，允许本地通信后刷新 GitHub 页面。" : "本地组件未连接，镜像模式将使用浏览器单源下载。";
   }
   checking = false;
+  displayMode(mode);
   $("connection").textContent = message;
   $("connection").className = ready ? "ready" : "problem";
   $("nativeStatus").textContent = detail;
@@ -233,23 +236,41 @@ $("settings").onclick = () => {
 };
 $("enable").onclick = $("settings").onclick;
 const modes = document.querySelectorAll('[name="mode"]');
-function displayMode(mode) {
-  for (const radio of modes) radio.checked = radio.value === mode;
+const toggle = $("pageToggle");
+let lastMode = "button", modeLoaded = false, savingMode = false;
+function displayMode(value) {
+  mode = value;
+  if (mode !== "off") lastMode = mode;
+  const busy = !modeLoaded || savingMode || checking;
+  toggle.disabled = busy;
+  toggle.setAttribute("aria-checked", String(mode !== "off"));
+  toggle.title = mode === "off" ? "启用 GitHub 页面增强" : "关闭 GitHub 页面增强，保留当前下载";
+  for (const radio of modes) {
+    radio.checked = radio.value === mode;
+    radio.disabled = busy;
+  }
   $("indicator").classList.toggle("on", mode !== "off");
   $("enable").textContent = mode === "auto" ? "GitHub 原下载入口已开启加速" :
     mode === "button" ? "GitHub 页面显示独立下载按钮" : "GitHub 点击加速未开启 · 去设置";
 }
-for (const radio of modes) radio.onchange = async () => {
+async function setMode(next) {
+  if (!modeLoaded || checking || savingMode) return;
+  savingMode = true;
+  displayMode(mode);
   notice();
   try {
-    if (radio.value !== "off" && outdated) return notice("请先点上方「重新加载插件」。");
-    if (radio.value !== "off" && !ready && !await chrome.permissions.request({ origins }))
+    if (next !== "off" && outdated) return notice("请先点上方「重新加载插件」。");
+    if (next !== "off" && !ready && !await chrome.permissions.request({ origins }))
       return notice("未获得站点权限，已保留原设置。");
-    await chrome.storage.local.set({ shuttleMode: radio.value, browserOnly: !ready });
-    mode = radio.value;
+    const settings = { shuttleMode: next, lastShuttleMode: next === "off" ? lastMode : next };
+    if (next !== "off") settings.browserOnly = !ready;
+    await chrome.storage.local.set(settings);
+    mode = next;
   } catch { notice("设置未保存，请重新打开插件重试。"); }
-  finally { displayMode(mode); }
-};
+  finally { savingMode = false; displayMode(mode); }
+}
+toggle.onclick = () => setMode(mode === "off" ? lastMode : "off");
+for (const radio of modes) radio.onchange = () => setMode(radio.value);
 $("clear").onclick = () => request({ action: "clear" });
 $("reset").onclick = () => { touched = true; input.value = ""; parse(); input.focus(); };
 $("all").onchange = () => {
@@ -297,6 +318,8 @@ $("direct").onclick = () => submit(false);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && changes.jobs) renderJobs(changes.jobs.newValue || []);
+  if (area === "local" && changes.lastShuttleMode) lastMode = changes.lastShuttleMode.newValue === "auto" ? "auto" : "button";
+  if (area === "local" && changes.shuttleMode) displayMode(changes.shuttleMode.newValue || "button");
 });
 $("center").onclick = () => chrome.runtime.openOptionsPage();
 checkNative().then(async () => {
@@ -319,9 +342,10 @@ checkNative().then(async () => {
       status.textContent+=" · 新版 "+latestBeta.version;
   } catch {status.textContent="网络检测失败 · 查看线路中心";}
 });
-chrome.storage.local.get("shuttleMode").then(saved => {
-  mode = saved.shuttleMode || "button";
-  displayMode(mode);
+chrome.storage.local.get(["shuttleMode", "lastShuttleMode"]).then(saved => {
+  lastMode = saved.lastShuttleMode === "auto" ? "auto" : "button";
+  modeLoaded = true;
+  displayMode(saved.shuttleMode || "button");
 });
 chrome.storage.session.get("jobs").then(session => renderJobs(session.jobs || []));
 chrome.tabs.query({ active: true, currentWindow: true }).then(tabs => {

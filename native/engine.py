@@ -185,6 +185,13 @@ def race(url, profile=None, avoid=(), stop=None):
         return selected, digest, sorted(rows, key=lambda r: -r["speed"])
 
 
+def checksum_position(line):
+    # A single line can contain both a completed download and an active
+    # checksum. Even when the console cuts off the total, the offset is usable.
+    match = re.search(r"\bChecksum:\s*(?:#\w+\s+)?(\d+)B?/", line, re.I)
+    return int(match[1]) if match else None
+
+
 def transfer(rows, folder, digest, stop, emit, profile=None):
     # Without an aria2 control file the last byte may belong to a later piece.
     # Never treat a sparse partial as a contiguous download.
@@ -200,7 +207,8 @@ def transfer(rows, folder, digest, stop, emit, profile=None):
         "--piece-length=1M", f"--lowest-speed-limit={floor}K", "--timeout=8", "--connect-timeout=5",
         "--max-tries=3", "--retry-wait=1", "--uri-selector=adaptive", "--auto-save-interval=1",
         "--follow-torrent=false", "--follow-metalink=false", "--show-console-readout=true",
-        "--human-readable=false", "--summary-interval=1", "--console-log-level=notice", "--user-agent=Mozilla/5.0"]
+        "--human-readable=false", "--truncate-console-readout=false", "--summary-interval=1",
+        "--console-log-level=notice", "--user-agent=Mozilla/5.0"]
     if profile:
         if profile.limit:
             cmd.append(f"--max-download-limit={profile.limit}K")
@@ -218,6 +226,7 @@ def transfer(rows, folder, digest, stop, emit, profile=None):
     last_change = start
     window, received = start, None
     position = None
+    checked = None
     def monitor():
         while not finished.wait(.2):
             if stop.is_set() or time.monotonic() - last_change > STALL_SECONDS:
@@ -230,13 +239,21 @@ def transfer(rows, folder, digest, stop, emit, profile=None):
     last_report = None
     try:
         for line in process.stdout:
+            verified_bytes = checksum_position(line)
+            if verified_bytes is not None:
+                if verified_bytes != checked:
+                    checked = verified_bytes
+                    last_change = time.monotonic()
+                    emit(dict(type="progress", phase="checksum",
+                              percent=min(100, checked*100//rows[0]["size"])))
+                continue
             # Track bytes, not rounded percentages. Large files can spend
             # minutes at the same percentage with a healthy transfer.
-            pos = re.search(r"(?:\[#\w+\s+|Checksum:\s*)(\d+)B?/", line, re.I)
+            pos = re.search(r"\[#\w+\s+(\d+)B?/", line, re.I)
             if pos and position != pos[0]:
                 position = pos[0]
                 last_change = time.monotonic()
-                if position.startswith("[#") and not (profile and profile.limit):
+                if not (profile and profile.limit) and int(pos[1]) < rows[0]["size"]:
                     current=int(pos[1])
                     if received is None or current<received:
                         window,received=last_change,current
@@ -347,8 +364,19 @@ def run(url, root, stop, emit, profile=None):
         except Stalled:
             raise RuntimeError("续传仍无进展，请稍后重试")
         elapsed = time.monotonic() - start
+    hasher = hashlib.sha256()
+    next_report = 0
     with partial.open("rb") as f:
-        actual = hashlib.file_digest(f, "sha256").hexdigest()
+        while chunk := f.read(MIB):
+            if stop.is_set():
+                raise InterruptedError()
+            hasher.update(chunk)
+            if time.monotonic() >= next_report:
+                emit(dict(type="progress", phase="final", percent=min(100, f.tell()*100//size)))
+                next_report = time.monotonic()+1
+    if stop.is_set():
+        raise InterruptedError()
+    actual = hasher.hexdigest()
     if partial.stat().st_size != size or (digest and actual != digest):
         partial.unlink()
         raise RuntimeError("大小或 SHA-256 校验失败，文件未交付")

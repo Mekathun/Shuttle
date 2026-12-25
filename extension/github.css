@@ -12,6 +12,7 @@ button.ghdl-route svg {width:15px;height:15px;fill:currentColor}
 button.ghdl-route:is(:hover,:focus-visible) {background:#086b5c;color:white;border-color:#086b5c}
 button.ghdl-route:focus-visible {outline:2px solid #20cda6;outline-offset:2px}
 button.ghdl-route:active {transform:translateY(1px)}
+button.ghdl-route:disabled {opacity:.55;cursor:wait}
 .ghdl-feedback {
   position:fixed; right:20px; bottom:22px; z-index:2147483647; pointer-events:none;
   background:#10352f; color:white; border:1px solid #506985; border-radius:10px;

@@ -78,6 +78,7 @@ function localDownload(job) {
   const port = chrome.runtime.connectNative("com.ghdl.aria2");
   ports.set(job, port);
   job.state = "local";
+  job.verifying = false;
   job.host = "aria2 · 并行测速";
   notify(job, "aria2 正在同时测试原站和镜像");
   let accepted = false;
@@ -86,6 +87,8 @@ function localDownload(job) {
     update(() => {
       if (ports.get(job) !== port) return;
       if (event.type === "sources") {
+        job.size = event.size;
+        job.verifying = false;
         job.sources = event.hosts;
         job.samples = event.samples;
         job.host = "aria2 · " + event.hosts.length + " 个来源";
@@ -100,6 +103,11 @@ function localDownload(job) {
       }
       if (event.type === "progress") {
         job.percent = event.percent;
+        job.verifying = event.phase === "checksum" || event.phase === "final";
+        if (job.verifying) {
+          job.host = (event.phase === "checksum" ? "aria2 校验" : "计算文件 SHA-256") + " · " + event.percent + "%";
+          return;
+        }
         if(Number.isFinite(event.bytesPerSecond)){
           job.history=[...(job.history || []),event.bytesPerSecond].slice(-32);
         }
@@ -257,6 +265,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       const job = jobs.find(j => j.url === msg.url && (active(j) || j.state === "paused"));
       if (job?.state === "running") await chrome.downloads.cancel(job.id);
       else if (job?.state === "local") {
+        if (job.verifying && msg.action === "pause") return {};
         job.pausing = msg.action === "pause";
         job.canceling = true;
         ports.get(job)?.postMessage({ action: "cancel" });

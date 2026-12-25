@@ -2,11 +2,11 @@
 
 # Shuttle for GitHub · 飞梭
 
-[简体中文](README.md) · **English**　｜　Windows x64 · Edge / Chrome 116+ · v0.1.0 Beta
+[简体中文](README.md) · **English**　｜　Windows x64 · Edge / Chrome 116+ · v0.1.1 Beta
 
 Shuttle adds a **飞梭下载** button beside public GitHub downloads. It tests the origin and mirrors on your current network and uses a local aria2c process to fetch pieces from several sources. The original link keeps its normal behavior by default.
 
-**[Download for Windows x64](https://github.com/Mekathun/Shuttle/releases/download/v0.1.0/Shuttle-0.1.0-windows-x64.zip)** · [Release notes and checksum](https://github.com/Mekathun/Shuttle/releases/tag/v0.1.0) · [Report a problem](https://github.com/Mekathun/Shuttle/issues)
+**[Download for Windows x64](https://github.com/Mekathun/Shuttle/releases/download/v0.1.1/Shuttle-0.1.1-windows-x64.zip)** · [Release notes and checksum](https://github.com/Mekathun/Shuttle/releases/tag/v0.1.1) · [Report a problem](https://github.com/Mekathun/Shuttle/issues)
 
 > The interface is currently in Simplified Chinese. Choose the ZIP ending in `windows-x64`. GitHub's automatic source archives omit the Python runtime.
 
@@ -23,6 +23,7 @@ Mirrors can see your IP address and the requested path. **Use the origin for pri
 | Control | What it does |
 | --- | --- |
 | 飞梭下载 · Shuttle download | Handles release assets, source archives and file downloads in the same public repository. Use 下载方式 (Download mode) to opt into routing ordinary left clicks or turn page enhancements off. |
+| 页面增强 · Page enhancements | The switch at the top of the popup hides or restores Shuttle buttons on all GitHub tabs. Turning it off leaves original links untouched and keeps current tasks running. Turning it back on restores your previous mode. |
 | 新建下载 · New download | Paste one URL per line or extract links from the current page. Public releases, archives and Raw URLs without query parameters are eligible for local acceleration. |
 | 原站下载 · Origin download | Uses the browser, as do context menu downloads and signed links. Supports files on all githubusercontent.com subdomains. URLs containing query parameters are kept off mirrors. |
 | 下载队列 · Queue | Runs up to three files at once. Pause, resume or cancel local tasks and expand details for sources, speeds and SHA-256. |
@@ -67,6 +68,8 @@ python -B tests/native_test.py
 python -B tests/loopback_test.py -v
 python -B tools/build.py
 ```
+
+The optional `python -B tests/large_file_test.py -v` requires at least 6 GiB free on the temporary volume. It tests loopback range responses up to 1 TiB and transfers a 5 GiB + 123 byte file with pause, resume and full SHA-256 verification.
 
 The loopback suite serves a generated 16 MiB sample on 127.0.0.1 through 127.0.0.3. To serve a local file instead, set `SHUTTLE_FIXTURE`. The sample is never executed. For browser tests install playwright-core, set `CHROME` to Chrome for Testing and run `node tests/browser.cjs`. Set `EXPECT_NATIVE=1` and pass the registered extension directory as the first argument to check the installed host.
 

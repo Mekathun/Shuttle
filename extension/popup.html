@@ -6,7 +6,10 @@
 <body>
   <header>
     <img src="icon48.png" width="34" height="34" alt="">
-    <h1>飞梭</h1><span class="beta">0.1.0 β</span><span id="connection" role="status">检查 aria2c…</span>
+    <h1>飞梭</h1><span class="beta">0.1.1 β</span><span id="connection" role="status">检查 aria2c…</span>
+    <button id="pageToggle" role="switch" aria-label="GitHub 页面增强" aria-checked="false" disabled>
+      <span>页面增强</span><i aria-hidden="true"></i>
+    </button>
     <button id="reload" class="text" hidden>重新加载插件</button>
     <button class="icon" id="folder" title="打开下载文件夹" aria-label="打开下载文件夹">
       <svg viewBox="0 0 24 24"><path d="M3 18V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM3 10h18"/></svg>
@@ -19,7 +22,7 @@
   </nav>
   <main id="options" hidden>
     <strong>GitHub 页面下载方式</strong>
-    <p>仅处理当前公开仓库的文件下载图标、Release 附件和源码包。选择后自动保存。</p>
+    <p>顶部开关控制所有 GitHub 页面，重新启用时恢复上次选择。关闭不影响队列、弹窗或右键下载。</p>
     <label class="mode"><input type="radio" name="mode" value="auto"><span>点击原下载入口自动选路<small>同时显示「飞梭下载」按钮。按住 Ctrl 或 ⌘ 点击可保留原操作。</small></span></label>
     <label class="mode"><input type="radio" name="mode" value="button" checked><span>仅添加「飞梭下载」按钮<small>原有下载入口保持不变。</small></span></label>
     <label class="mode"><input type="radio" name="mode" value="off"><span>关闭页面增强<small>仍可用插件弹窗和右键下载。</small></span></label>

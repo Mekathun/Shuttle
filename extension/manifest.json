@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "飞梭 · Shuttle for GitHub",
-  "version": "0.1.0",
-  "version_name": "0.1.0 Beta",
+  "version": "0.1.1",
+  "version_name": "0.1.1 Beta",
   "options_page": "center.html",
   "minimum_chrome_version": "116",
   "description": "在 GitHub 下载入口旁添加飞梭按钮。按网络测速选源，用本地 aria2c 多源分片下载，支持批量提取与断点续传。",

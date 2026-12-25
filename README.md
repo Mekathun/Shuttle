@@ -2,11 +2,11 @@
 
 # 飞梭 · Shuttle for GitHub
 
-**简体中文** · [English](README.en.md)　｜　Windows x64 · Edge / Chrome 116+ · v0.1.0 Beta
+**简体中文** · [English](README.en.md)　｜　Windows x64 · Edge / Chrome 116+ · v0.1.1 Beta
 
 GitHub Release 下载太慢？在附件旁点 **飞梭下载**，飞梭会先测试你当前网络上的原站和镜像，再用本机 aria2c 从多个来源分片下载。点原来的文件名，仍由浏览器照常下载。
 
-**[下载 Windows x64 安装包](https://github.com/Mekathun/Shuttle/releases/download/v0.1.0/Shuttle-0.1.0-windows-x64.zip)** · [发布说明与校验值](https://github.com/Mekathun/Shuttle/releases/tag/v0.1.0) · [反馈问题](https://github.com/Mekathun/Shuttle/issues)
+**[下载 Windows x64 安装包](https://github.com/Mekathun/Shuttle/releases/download/v0.1.1/Shuttle-0.1.1-windows-x64.zip)** · [发布说明与校验值](https://github.com/Mekathun/Shuttle/releases/tag/v0.1.1) · [反馈问题](https://github.com/Mekathun/Shuttle/issues)
 
 > 请下载文件名带 `windows-x64` 的 ZIP。GitHub 自动生成的 Source code 不含 Python 运行时。当前界面为简体中文。
 
@@ -23,6 +23,7 @@ GitHub Release 下载太慢？在附件旁点 **飞梭下载**，飞梭会先测
 | 入口 | 适合的场景 |
 | --- | --- |
 | GitHub 页面上的「飞梭下载」 | 当前公开仓库的 Release 附件、源码包和文件页下载图标。默认保留原入口，也可在「下载方式」选择接管普通左键点击或关闭增强。 |
+| 弹窗顶部的「页面增强」开关 | 即时显示或隐藏所有 GitHub 页面的飞梭按钮。关闭时不接管原下载链接，已开始的任务仍会继续。重新启用时恢复上次的下载方式。 |
 | 弹窗 | 每行粘贴一个地址，或提取当前页的文件链接。公开 Release、源码包和无查询参数的 Raw 文件可使用本地加速。 |
 | 原站下载、右键菜单 | 支持各类 `*.githubusercontent.com` 文件。带查询参数或签名的链接只由浏览器从原站下载。 |
 | 下载队列 | 同时处理最多 3 个文件。可暂停、继续、取消本地任务，展开查看来源、速度和 SHA-256。 |
@@ -75,6 +76,8 @@ python -B tests/native_test.py
 python -B tests/loopback_test.py -v
 python -B tools/build.py
 ```
+
+可选的大文件测试 `python -B tests/large_file_test.py -v` 需要临时磁盘至少有 6 GiB 空间。它用回环服务器模拟最高 1 TiB 的 Range 响应，并实际下载 5 GiB 加 123 字节的文件，验证断点续传和完整 SHA-256。
 
 回环测试默认生成 16 MiB 样本，也可将 `SHUTTLE_FIXTURE` 指向本地大文件。仅绑定 127.0.0.1 至 127.0.0.3，不执行样本。浏览器测试另需 playwright-core 和 Chrome for Testing，将 `CHROME` 设为可执行文件路径，运行 `node tests/browser.cjs`。如需检查已注册组件，将 `EXPECT_NATIVE` 设为 1，并传入对应的 extension 绝对路径作为第一个参数。
 

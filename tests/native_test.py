@@ -16,6 +16,12 @@ URL = "https://github.com/test/project/releases/download/v1/item.exe"
 
 
 class NativeTests(unittest.TestCase):
+    def test_large_checksum_progress(self):
+        complete = "[#90ae05 5368709243B/5368709243B(100%) CN:0]"
+        self.assertIsNone(engine.checksum_position(complete))
+        self.assertEqual(engine.checksum_position(complete+" [Checksum:#90ae05 4294967297B/53687"),4294967297)
+        self.assertEqual(engine.checksum_position("[Checksum: 42/512]"),42)
+
     def test_chocolatey_shim_is_not_the_download_process(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

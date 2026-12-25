@@ -37,6 +37,8 @@ async function main(){
     assert.match(await p.innerText("#list"),/Argus_0.9.2_x64-setup.exe/);
     assert(await p.isEnabled("#go"));
     assert(await p.evaluate(()=>document.body.scrollHeight<=600));
+    await p.waitForSelector('#pageToggle[aria-checked="true"]:enabled');
+    assert(await p.evaluate(()=>document.querySelector("#folder").offsetTop < 40));
     const shot=async(name,width,height)=>{
       if(process.env.SHOTS) await p.screenshot({path:path.join(process.env.SHOTS,name+".png"),clip:{x:0,y:0,width,height}});
     };
@@ -88,22 +90,95 @@ async function main(){
     await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("aria2"));
     assert.deepEqual(await worker.evaluate(()=>self.starts),[file]);
     assert.equal(await p.evaluate(()=>window.originalClicks),1);
+    // A page redraw may rebuild the row with the control temporarily disabled.
+    await p.evaluate(()=>{
+      const link=document.querySelector("#original").cloneNode(true);
+      link.setAttribute("disabled","");
+      document.querySelector("main").replaceChildren(link);
+    });
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    await p.evaluate(()=>document.querySelector("#original").removeAttribute("disabled"));
+    await p.waitForSelector("#original + button.ghdl-route:enabled",{timeout:1500});
+    await p.click(".ghdl-route");
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("已在下载队列"));
+    assert.deepEqual(await worker.evaluate(()=>self.starts),[file]);
     const queue=await ctx.newPage();
     await queue.goto(root+"popup.html#queue");
+    await queue.waitForSelector('#pageToggle[aria-checked="true"]:enabled');
+    await queue.click("#pageToggle");
+    await p.waitForFunction(()=>!document.querySelector(".ghdl-route"));
+    await p.click("#original");
+    assert.equal(await p.evaluate(()=>window.originalClicks),2);
+    assert(await queue.locator("#jobs .local").count());
+    await queue.reload();
+    await queue.waitForSelector('#pageToggle[aria-checked="false"]:enabled');
+    if(!process.env.EXPECT_NATIVE) await queue.evaluate(()=>{chrome.permissions.request=async()=>true});
+    await queue.click("#pageToggle");
+    await p.waitForSelector("#original + button.ghdl-route");
+    assert.equal(await p.locator(".ghdl-route").count(),1);
     await queue.getByText("暂停",{exact:true}).click();
     await queue.getByText("继续",{exact:true}).click();
     await queue.getByText("暂停",{exact:true}).waitFor();
     assert.deepEqual(await worker.evaluate(()=>self.starts),[file,file]);
     await queue.getByText("取消",{exact:true}).click();
     await queue.locator(".canceled").waitFor();
+    // Switch modes, close and reopen the popup, and recover the previous mode.
+    await queue.click("#settings");
+    await queue.check('input[value="auto"]');
+    await queue.waitForSelector('input[value="auto"]:checked:enabled');
+    await queue.click("#pageToggle");
+    await p.waitForFunction(()=>!document.querySelector(".ghdl-route"));
+    await queue.reload();
+    await queue.waitForSelector('#pageToggle[aria-checked="false"]:enabled');
+    if(!process.env.EXPECT_NATIVE) await queue.evaluate(()=>{chrome.permissions.request=async()=>true});
+    await queue.click("#pageToggle");
+    await queue.click("#settings");
+    await queue.waitForSelector('input[value="auto"]:checked:enabled');
+    await p.waitForSelector("#original + button.ghdl-route");
+    await queue.check('input[value="button"]');
+    await queue.waitForSelector('input[value="button"]:checked:enabled');
+    await worker.evaluate(()=>chrome.storage.local.remove("browserOnly"));
     await queue.close();
     await p.bringToFront();
+    // Replace the whole row, including the injected button, as in a page cache restore.
+    await p.evaluate(()=>{
+      const main=document.querySelector("main");
+      main.replaceWith(main.cloneNode(true));
+      document.dispatchEvent(new Event("turbo:render"));
+    });
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await p.locator(".ghdl-route").count(),1);
+    await p.click(".ghdl-route");
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("aria2"));
+    assert.deepEqual(await worker.evaluate(()=>self.starts),[file,file,file]);
     await p.evaluate(()=>document.querySelector("main").append(document.querySelector("#original").cloneNode(true)));
     await p.waitForFunction(()=>document.querySelectorAll("button.ghdl-route").length===2);
     await p.evaluate(()=>document.querySelector('meta[name$="_public"]').content="false");
     await p.waitForFunction(()=>!document.querySelector("button.ghdl-route"));
+    await p.evaluate(()=>{
+      history.pushState({}, "", "/Ray-lea/Argus/blob/main/app.js");
+      document.querySelector('meta[name$="_public"]').content="true";
+      document.querySelector("main").innerHTML='<button data-testid="download-raw-button">Download</button>';
+    });
+    await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    assert.equal(await p.locator(".ghdl-route").count(),0);
+    await p.evaluate(()=>{
+      const raw=document.createElement("a");
+      raw.dataset.testid="raw-button";
+      raw.href="https://raw.githubusercontent.com/Ray-lea/Argus/main/app.js";
+      document.querySelector("main").append(raw);
+    });
+    await p.waitForSelector('[data-testid="download-raw-button"] + .ghdl-route:enabled');
+    await p.click(".ghdl-route svg");
+    await p.waitForFunction(()=>document.querySelector(".ghdl-feedback")?.textContent.includes("aria2"));
+    await p.evaluate(()=>document.querySelector('[data-testid="download-raw-button"]').setAttribute("aria-disabled","true"));
+    await p.waitForSelector(".ghdl-route:disabled");
+    await p.evaluate(()=>document.querySelector('[data-testid="download-raw-button"]').removeAttribute("aria-disabled"));
+    await p.waitForSelector(".ghdl-route:enabled");
+    assert.equal(await p.locator(".ghdl-route").count(),1);
+    assert.equal(await worker.evaluate(()=>self.starts.at(-1)),"https://raw.githubusercontent.com/Ray-lea/Argus/main/app.js");
     assert.deepEqual(errors,[]);
-    console.log("OK paste, duplicate, default mode, queue, original click, separate button, pause, resume, cancel, dynamic, private");
+    console.log("OK paste, default mode, queue, original click, repeated click, redraw, popup toggle, restore auto, pause, resume, cancel, dynamic, private");
   }finally{await ctx.close()}
 }
 main().catch(e=>{console.error(e,errors);process.exitCode=1});

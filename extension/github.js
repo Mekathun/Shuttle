@@ -1,6 +1,8 @@
 (() => {
   const selector = 'a[href*="/releases/download/"], a[href*="/releases/latest/download/"], a[href*="/archive/"], [data-testid="download-raw-button"]';
+  const rawSelector = 'a[data-testid="raw-button"][href]';
   const own = "button.ghdl-route";
+  const watched = [selector, rawSelector, "meta", own].join(",");
   const targets = new Map();
   let mode, frame, toast, timeout;
 
@@ -11,11 +13,19 @@
     if ((location.pathname + "/").toLowerCase().startsWith("/" + repo.toLowerCase() + "/")) return repo;
   }
 
+  function linkFor(control) {
+    return control.matches('[data-testid="download-raw-button"]') ? document.querySelector(rawSelector) : control;
+  }
+
+  function disabled(control) {
+    return [control, linkFor(control)].some(el => el?.matches('[disabled], [aria-disabled="true"]'));
+  }
+
   function target(control, repo) {
     if (!repo || !control?.isConnected || control.closest(".markdown-body, .comment-body, [contenteditable=true]")) return;
     const raw = control.matches('[data-testid="download-raw-button"]');
-    const link = raw ? document.querySelector('a[data-testid="raw-button"][href]') : control;
-    if (!link?.href || link.hasAttribute("disabled") || control.disabled) return;
+    const link = linkFor(control);
+    if (!link?.href) return;
     let url;
     try { url = new URL(link.href); } catch { return; }
     if (url.protocol !== "https:" || url.port || url.username || url.password || url.href.includes("?") || url.hash) return;
@@ -45,18 +55,29 @@
   function refresh() {
     frame = 0;
     const repo = mode && repository();
+    // Turbo and other renderers can clone the whole row, including our button.
+    // Copied buttons have no entry in the current document's target map.
+    for (const button of document.querySelectorAll(own)) {
+      if (!targets.has(button)) button.remove();
+    }
+    const bound = new Set();
     for (const [button, control] of targets) {
-      if (!button.isConnected || !target(control, repo) || button.previousElementSibling !== control) {
+      if (!button.isConnected || !target(control, repo) || button.parentElement !== control.parentElement) {
         targets.delete(button);
         button.remove();
+      } else {
+        const busy = disabled(control);
+        if (button.disabled !== busy) button.disabled = busy;
+        bound.add(control);
       }
     }
     if (!repo) return;
     for (const control of document.querySelectorAll(selector)) {
-      if (!target(control, repo) || targets.has(control.nextElementSibling)) continue;
+      if (bound.has(control) || !target(control, repo)) continue;
       const button = document.createElement("button");
       button.className = "ghdl-route";
       button.type = "button";
+      button.disabled = disabled(control);
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.setAttribute("viewBox","0 0 24 24");
       svg.setAttribute("aria-hidden","true");
@@ -76,8 +97,10 @@
 
   const observer = new MutationObserver(records => {
     for (const record of records) {
+      if ((record.attributeName === "disabled" || record.attributeName === "aria-disabled") &&
+          !record.target.matches(selector + "," + rawSelector)) continue;
       if (record.type === "attributes" || [...record.addedNodes, ...record.removedNodes].some(node =>
-        node.nodeType === 1 && (node.matches(selector + ",meta," + own) || node.querySelector(selector + ",meta," + own)))) {
+        node.nodeType === 1 && (node.matches(watched) || node.querySelector(watched)))) {
         schedule();
         break;
       }
@@ -86,17 +109,24 @@
   function configure(value) {
     mode = value === "off" ? null : value === "auto" ? "auto" : "button";
     observer.disconnect();
-    for (const button of targets.keys()) button.remove();
-    targets.clear();
-    if (!mode) return;
+    if (!mode) {
+      cancelAnimationFrame(frame);
+      clearTimeout(timeout);
+      toast?.remove();
+      refresh();
+      return;
+    }
     observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true,
-      attributeFilter: ["href", "content", "data-testid"] });
+      attributeFilter: ["href", "content", "data-testid", "disabled", "aria-disabled"] });
     schedule();
   }
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.shuttleMode) configure(changes.shuttleMode.newValue);
   });
   chrome.storage.local.get("shuttleMode").then(({ shuttleMode }) => configure(shuttleMode));
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) chrome.storage.local.get("shuttleMode").then(({ shuttleMode }) => configure(shuttleMode));
+  });
   for (const event of ["turbo:load", "turbo:render", "pjax:end"]) document.addEventListener(event, schedule);
   document.addEventListener("turbo:before-cache", () => {
     for (const button of targets.keys()) button.remove();
@@ -113,19 +143,21 @@
     if (!button && mode !== "auto") return;
     const control = button ? targets.get(button) : event.target.closest?.(selector);
     const url = target(control, repository());
-    if (!url) return;
+    if (!url || disabled(control)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     show("正在选择下载来源…");
     try {
       const response = await chrome.runtime.sendMessage({ action: "github-download", url, native: !button });
+      if (!mode) return;
       if (response.disabled) {
-        configure(null);
         show("请在飞梭中检查授权，或点击原下载入口");
       } else if (response.error) throw new Error();
       else if (!response.added) show("此文件已在下载队列中");
     } catch {
-      show("插件连接中断，请刷新页面或按住 Ctrl 点击原链接");
+      if (mode) show("插件连接中断，请刷新页面或按住 Ctrl 点击原链接");
+    } finally {
+      if (mode) schedule();
     }
   }, true);
 })();
