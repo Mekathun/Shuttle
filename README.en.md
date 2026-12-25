@@ -2,12 +2,14 @@
 
 # Shuttle for GitHub · 飞梭
 
-[简体中文](README.md) · **English**　｜　Windows x64 · Edge / Chrome 116+ · v0.1.3 Beta · local build
+[简体中文](README.md) · **English**　｜　Windows x64 · Edge / Chrome 116+ · v0.1.1 Beta
 
 Shuttle adds **飞梭下载** beside public GitHub files. Local aria2c downloads pieces in parallel from the highest-ranked enabled source and streams them to the browser. The browser controls the download panel, default directory, Save As prompts and duplicate names. Press **Ctrl + J** to see transfers.
 
-[Public releases](https://github.com/Mekathun/Shuttle/releases/latest) · [Report a problem](https://github.com/Mekathun/Shuttle/issues) · This local build has not been published.
+**[Download for Windows x64](https://github.com/Mekathun/Shuttle/releases/download/v0.1.1/Shuttle-0.1.1-windows-x64.zip)** · [SHA-256](https://github.com/Mekathun/Shuttle/releases/download/v0.1.1/Shuttle-0.1.1-windows-x64.zip.sha256) · [Release notes](https://github.com/Mekathun/Shuttle/releases/tag/v0.1.1) · [Report a problem](https://github.com/Mekathun/Shuttle/issues)
 
+> **Revised December 26, 2026** · If you installed the earlier v0.1.1, download and install this revision manually. The version checker cannot detect a same-version replacement.
+>
 > The interface is currently in Simplified Chinese. Choose the ZIP ending in `windows-x64`. GitHub's automatic source archives omit the Python runtime.
 
 ## Get started

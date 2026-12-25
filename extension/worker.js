@@ -154,7 +154,7 @@ chrome.runtime.onMessage.addListener((msg,sender,respond)=>{
   }
 });
 
-// Remove the pre-0.1.2 route alarm, including after an unpacked upgrade.
+// Remove the legacy route alarm, including after an unpacked upgrade.
 if(chrome.alarms){
   chrome.alarms.clear("routes");
   chrome.alarms.onAlarm.addListener(async a=>{

@@ -2,12 +2,14 @@
 
 # 飞梭 · Shuttle for GitHub
 
-**简体中文** · [English](README.en.md)　｜　Windows x64 · Edge / Chrome 116+ · v0.1.3 Beta 本地测试版
+**简体中文** · [English](README.en.md)　｜　Windows x64 · Edge / Chrome 116+ · v0.1.1 Beta
 
 在 GitHub 附件旁点 **飞梭下载**，本机 aria2c 优先使用上次测速最快的已启用镜像分片传输，浏览器负责保存。进度、暂停、取消、默认目录、同名文件处理和「另存为」都由浏览器管理。按 **Ctrl + J** 查看下载。
 
-[已公开的版本](https://github.com/Mekathun/Shuttle/releases/latest) · [反馈问题](https://github.com/Mekathun/Shuttle/issues)　当前本地测试版未发布。
+**[下载 Windows x64 安装包](https://github.com/Mekathun/Shuttle/releases/download/v0.1.1/Shuttle-0.1.1-windows-x64.zip)** · [SHA-256](https://github.com/Mekathun/Shuttle/releases/download/v0.1.1/Shuttle-0.1.1-windows-x64.zip.sha256) · [发布说明](https://github.com/Mekathun/Shuttle/releases/tag/v0.1.1) · [反馈问题](https://github.com/Mekathun/Shuttle/issues)
 
+> **2026-12-26 修订**　已安装旧版 v0.1.1 的用户请手动下载并覆盖升级。同版本不会触发更新提醒。
+>
 > 请下载文件名带 `windows-x64` 的 ZIP。GitHub 自动生成的 Source code 不含 Python 运行时。当前界面为简体中文。
 
 ## 三步开始

@@ -35,7 +35,7 @@ jobs:
           if-no-files-found: error
 
   beta:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.1.')
+    if: github.event_name == 'push' && github.event.created && startsWith(github.ref, 'refs/tags/v0.1.')
     needs: test
     permissions:
       contents: write
